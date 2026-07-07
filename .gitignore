@@ -1,0 +1,14 @@
+# Build artifacts
+build/
+crankcase
+*.o
+*.dSYM/
+
+# Autopilot scratch: screenshots, throwaway experiments, generated outputs
+smoke/
+
+# macOS
+.DS_Store
+
+# NOTE: vendor/raygui.h IS tracked (vendored single-header library we build against).
+# The patched raylib lives in a SIBLING checkout (../raylib), outside this repo.

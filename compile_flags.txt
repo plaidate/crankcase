@@ -1,0 +1,4 @@
+-std=c11
+-I/opt/homebrew/Cellar/raylib/5.5/include
+-Ivendor
+-Isrc

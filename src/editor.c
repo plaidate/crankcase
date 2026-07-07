@@ -1,0 +1,475 @@
+// editor.c — code editor widget: rendering, keyboard/mouse input, clipboard
+#include "crankcase.h"
+#include "editor.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define ED_FONT 18
+#define ED_ROWH 22
+#define ED_TABW 4
+#define ED_GUTTER 64
+
+// syntax palette (LCD theme compatible)
+#define COL_CODE    CC_INK
+#define COL_KEYWORD (Color){ 0x00, 0x00, 0x00, 0xFF }
+#define COL_STRING  (Color){ 0x6E, 0x51, 0x00, 0xFF }
+#define COL_COMMENT (Color){ 0x86, 0x82, 0x78, 0xFF }
+#define COL_NUMBER  (Color){ 0x1E, 0x46, 0x5A, 0xFF }
+
+static float ed_charw(void)
+{
+    static float w = 0;
+    if (w == 0) w = MeasureTextEx(app.font, "M", ED_FONT, 0).x;
+    return w;
+}
+
+// --- byte col <-> visual col (tab expansion) --------------------------------
+
+static int vis_col(const CcLine *l, int x)
+{
+    int v = 0;
+    for (int i = 0; i < x && i < l->len; i++)
+        v = (l->s[i] == '\t') ? (v / ED_TABW + 1) * ED_TABW : v + 1;
+    return v;
+}
+
+static int col_from_vis(const CcLine *l, int vx)
+{
+    int v = 0;
+    for (int i = 0; i < l->len; i++) {
+        int nv = (l->s[i] == '\t') ? (v / ED_TABW + 1) * ED_TABW : v + 1;
+        if (nv > vx) return (vx - v <= nv - vx) ? i : i + 1;
+        v = nv;
+    }
+    return l->len;
+}
+
+// expand a byte range of the line into buf with tabs as spaces; returns length
+static int expand_range(const CcLine *l, int x0, int x1, char *buf, int cap)
+{
+    int v = vis_col(l, x0), o = 0;
+    for (int i = x0; i < x1 && i < l->len && o + ED_TABW < cap; i++) {
+        if (l->s[i] == '\t') {
+            int nv = (v / ED_TABW + 1) * ED_TABW;
+            while (v < nv) { buf[o++] = ' '; v++; }
+        } else {
+            buf[o++] = l->s[i];
+            v++;
+        }
+    }
+    buf[o] = '\0';
+    return o;
+}
+
+// --- lex state cache ----------------------------------------------------------
+
+static void relex(CcEditor *e)
+{
+    if (e->lexVersion == e->buf.version && e->lexStates) return;
+    if (e->lexCap < e->buf.lineCount + 1) {
+        e->lexCap = e->buf.lineCount + 256;
+        e->lexStates = realloc(e->lexStates, e->lexCap * sizeof(int));
+    }
+    int state = 0;
+    CcTok toks[64];
+    for (int y = 0; y < e->buf.lineCount; y++) {
+        e->lexStates[y] = state;
+        cc_lex_line(e->buf.lines[y].s, e->buf.lines[y].len, e->lang, state,
+                    toks, 64, &state);
+    }
+    e->lexStates[e->buf.lineCount] = state;
+    e->lexVersion = e->buf.version;
+}
+
+// --- lifecycle -----------------------------------------------------------------
+
+void cc_editor_open(CcEditor *e, const char *path)
+{
+    memset(e, 0, sizeof *e);
+    cc_buf_init(&e->buf);
+    if (!cc_buf_load(&e->buf, path)) {
+        cc_buf_init(&e->buf);
+        strncpy(e->buf.path, path, sizeof e->buf.path - 1);
+    }
+    e->lang = cc_lang_for_path(path);
+    e->lexVersion = -1;
+}
+
+void cc_editor_free(CcEditor *e)
+{
+    cc_buf_free(&e->buf);
+    free(e->lexStates);
+    memset(e, 0, sizeof *e);
+}
+
+// --- input -------------------------------------------------------------------
+
+static bool key_go(int key) { return IsKeyPressed(key) || IsKeyPressedRepeat(key); }
+
+static void ensure_visible(CcEditor *e, Rectangle r)
+{
+    float top = e->buf.cy * ED_ROWH;
+    if (top < e->scrollY) e->scrollY = top;
+    if (top + ED_ROWH > e->scrollY + r.height) e->scrollY = top + ED_ROWH - r.height;
+    if (e->scrollY < 0) e->scrollY = 0;
+}
+
+// find next occurrence of e->findBuf from the cursor; selects it. wraps.
+static bool find_next(CcEditor *e)
+{
+    CcBuffer *b = &e->buf;
+    size_t flen = strlen(e->findBuf);
+    if (flen == 0) return false;
+    int y = b->cy, x = b->cx;
+    for (int pass = 0; pass <= b->lineCount; pass++) {
+        if (y >= b->lineCount) { y = 0; x = 0; }
+        const CcLine *l = &b->lines[y];
+        if (x <= l->len) {
+            const char *hit = (x < l->len) ? strstr(l->s + x, e->findBuf) : NULL;
+            if (hit) {
+                int col = (int)(hit - l->s);
+                cc_buf_set_cursor(b, y, col, false);
+                cc_buf_set_cursor(b, y, col + (int)flen, true);
+                return true;
+            }
+        }
+        y++;
+        x = 0;
+    }
+    return false;
+}
+
+static int replace_all(CcEditor *e)
+{
+    CcBuffer *b = &e->buf;
+    if (!e->findBuf[0]) return 0;
+    cc_buf_doc_start(b, false);
+    int n = 0;
+    while (find_next(e)) {
+        cc_buf_insert(b, e->replBuf);
+        n++;
+        if (n > 100000) break;
+    }
+    return n;
+}
+
+static void handle_input(CcEditor *e, Rectangle r)
+{
+    CcBuffer *b = &e->buf;
+    bool super = IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
+    bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    bool alt   = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT);
+    bool edited = false, moved = false;
+
+    // find/replace bar owns the keyboard while open
+    if (super && IsKeyPressed(KEY_F)) {
+        e->findOpen = true;
+        e->findField = 0;
+        char *sel = cc_buf_sel_text(b);
+        if (sel) {
+            if (!strchr(sel, '\n')) {
+                strncpy(e->findBuf, sel, sizeof e->findBuf - 1);
+                e->findBuf[sizeof e->findBuf - 1] = '\0';
+            }
+            free(sel);
+        }
+        return;
+    }
+    if (e->findOpen) {
+        char *field = e->findField ? e->replBuf : e->findBuf;
+        size_t cap = e->findField ? sizeof e->replBuf : sizeof e->findBuf;
+        int ch;
+        while ((ch = GetCharPressed()) != 0) {
+            size_t len = strlen(field);
+            if (ch >= 32 && ch < 127 && len + 1 < cap) {
+                field[len] = (char)ch;
+                field[len + 1] = '\0';
+            }
+        }
+        if (key_go(KEY_BACKSPACE)) {
+            size_t len = strlen(field);
+            if (len) field[len - 1] = '\0';
+        }
+        if (IsKeyPressed(KEY_TAB)) e->findField = !e->findField;
+        if (IsKeyPressed(KEY_ESCAPE)) e->findOpen = false;
+        if (key_go(KEY_ENTER)) {
+            if (super) {                      // cmd+enter: replace current + next
+                char *sel = cc_buf_sel_text(b);
+                if (sel && strcmp(sel, e->findBuf) == 0) cc_buf_insert(b, e->replBuf);
+                free(sel);
+            }
+            if (!find_next(e)) cc_console_log("not found: %s", e->findBuf);
+        }
+        // mouse still handled below for scroll/click, but no buffer typing
+    }
+
+    // typed characters (GLFW suppresses these while cmd is held)
+    if (!super && !e->findOpen) {
+        int ch;
+        while ((ch = GetCharPressed()) != 0) {
+            if (ch >= 32 && ch < 127) {
+                char s[2] = { (char)ch, 0 };
+                cc_buf_insert(b, s);
+                edited = true;
+            }
+        }
+    }
+
+    if (!e->findOpen && (key_go(KEY_ENTER) || key_go(KEY_KP_ENTER))) {
+        if (e->completing) cc_complete_accept(e);
+        else cc_buf_newline(b);
+        edited = true;
+    }
+    if (!e->findOpen && key_go(KEY_TAB)) {
+        if (e->completing) cc_complete_accept(e);
+        else cc_buf_insert(b, "\t");
+        edited = true;
+    }
+    if (!e->findOpen && key_go(KEY_BACKSPACE)) { cc_buf_backspace(b); edited = true; }
+    if (!e->findOpen && key_go(KEY_DELETE))    { cc_buf_delete_key(b); edited = true; }
+
+    if (key_go(KEY_UP)) {
+        if (e->completing) { e->matchSel = (e->matchSel + e->matchCount - 1) % e->matchCount; }
+        else if (super) cc_buf_doc_start(b, shift);
+        else cc_buf_move(b, 0, -1, shift);
+        moved = true;
+    }
+    if (key_go(KEY_DOWN)) {
+        if (e->completing) { e->matchSel = (e->matchSel + 1) % e->matchCount; }
+        else if (super) cc_buf_doc_end(b, shift);
+        else cc_buf_move(b, 0, 1, shift);
+        moved = true;
+    }
+    if (key_go(KEY_LEFT)) {
+        if (super) cc_buf_home(b, shift);
+        else if (alt) cc_buf_move_word(b, -1, shift);
+        else cc_buf_move(b, -1, 0, shift);
+        moved = true;
+    }
+    if (key_go(KEY_RIGHT)) {
+        if (super) cc_buf_end(b, shift);
+        else if (alt) cc_buf_move_word(b, 1, shift);
+        else cc_buf_move(b, 1, 0, shift);
+        moved = true;
+    }
+    int pageRows = (int)(r.height / ED_ROWH) - 2;
+    if (key_go(KEY_PAGE_UP))   { cc_buf_move(b, 0, -pageRows, shift); moved = true; }
+    if (key_go(KEY_PAGE_DOWN)) { cc_buf_move(b, 0, pageRows, shift); moved = true; }
+    if (key_go(KEY_HOME)) { cc_buf_home(b, shift); moved = true; }
+    if (key_go(KEY_END))  { cc_buf_end(b, shift); moved = true; }
+    if (IsKeyPressed(KEY_ESCAPE)) cc_complete_close(e);
+
+    if (super) {
+        if (IsKeyPressed(KEY_A)) { cc_buf_select_all(b); moved = true; }
+        if (IsKeyPressed(KEY_C)) {
+            char *t = cc_buf_sel_text(b);
+            if (t) { SetClipboardText(t); free(t); }
+        }
+        if (IsKeyPressed(KEY_X)) {
+            char *t = cc_buf_sel_text(b);
+            if (t) { SetClipboardText(t); free(t); cc_buf_delete_sel(b); edited = true; }
+        }
+        if (IsKeyPressed(KEY_V)) {
+            const char *t = GetClipboardText();
+            if (t && t[0]) { cc_buf_insert(b, t); edited = true; }
+        }
+        if (IsKeyPressed(KEY_Z)) {
+            if (shift) cc_buf_redo(b); else cc_buf_undo(b);
+            edited = true;
+        }
+        if (IsKeyPressed(KEY_S)) {
+            if (cc_buf_save(b)) cc_console_log("saved %s", b->path);
+            else cc_console_log("save FAILED: %s", b->path);
+        }
+    }
+
+    // mouse
+    Vector2 m = GetMousePosition();
+    Rectangle text = { r.x + ED_GUTTER, r.y, r.width - ED_GUTTER, r.height };
+    if (CheckCollisionPointRec(m, r)) {
+        float wheel = GetMouseWheelMove();
+        if (wheel != 0) e->scrollY -= wheel * ED_ROWH * 3;
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            int y = (int)((m.y - r.y + e->scrollY) / ED_ROWH);
+            y = y < 0 ? 0 : (y >= b->lineCount ? b->lineCount - 1 : y);
+            int vx = (int)roundf((m.x - text.x - 10) / ed_charw());
+            cc_buf_set_cursor(b, y, col_from_vis(&b->lines[y], vx < 0 ? 0 : vx), shift);
+            moved = true;
+        }
+    }
+    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+        CheckCollisionPointRec(m, text)) {
+        int y = (int)((m.y - r.y + e->scrollY) / ED_ROWH);
+        y = y < 0 ? 0 : (y >= b->lineCount ? b->lineCount - 1 : y);
+        int vx = (int)roundf((m.x - text.x - 10) / ed_charw());
+        cc_buf_set_cursor(b, y, col_from_vis(&b->lines[y], vx < 0 ? 0 : vx), true);
+    }
+
+    float maxScroll = b->lineCount * ED_ROWH - r.height;
+    if (maxScroll < 0) maxScroll = 0;
+    if (e->scrollY < 0) e->scrollY = 0;
+    if (e->scrollY > maxScroll) e->scrollY = maxScroll;
+
+    if (edited) {
+        e->lastInput = GetTime();
+        ensure_visible(e, r);
+        cc_complete_update(e);
+    } else if (moved) {
+        e->lastInput = GetTime();
+        ensure_visible(e, r);
+        cc_complete_close(e);
+    }
+}
+
+// --- drawing ---------------------------------------------------------------------
+
+static void draw_find_bar(CcEditor *e, Rectangle bar)
+{
+    Vector2 m = GetMousePosition();
+    bool click = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+    DrawRectangleRec(bar, CC_PAPER_HI);
+    DrawRectangle((int)bar.x, (int)(bar.y + bar.height - 2), (int)bar.width, 2, CC_INK);
+
+    Rectangle ff = { bar.x + 8, bar.y + 5, 220, 24 };
+    Rectangle rf = { ff.x + ff.width + 8, bar.y + 5, 220, 24 };
+    for (int i = 0; i < 2; i++) {
+        Rectangle fr = i ? rf : ff;
+        const char *txt = i ? e->replBuf : e->findBuf;
+        bool act = e->findField == i;
+        DrawRectangleRec(fr, CC_PAPER);
+        DrawRectangleLinesEx(fr, act ? 2 : 1, act ? CC_INK : CC_INK_SOFT);
+        DrawTextEx(app.font, txt[0] ? txt : (i ? "replace" : "find"),
+                   (Vector2){ fr.x + 6, fr.y + 3 }, 16, 0,
+                   txt[0] ? CC_INK : CC_INK_SOFT);
+        if (act && fmod(GetTime(), 1.0) < 0.6) {
+            float cw2 = MeasureTextEx(app.font, txt, 16, 0).x;
+            DrawRectangle((int)(fr.x + 6 + cw2), (int)fr.y + 3, 2, 18, CC_INK);
+        }
+        if (click && CheckCollisionPointRec(m, fr)) e->findField = i;
+    }
+    float bx = rf.x + rf.width + 10;
+    const char *labels[4] = { "next", "replace", "all", "x" };
+    for (int i = 0; i < 4; i++) {
+        float bw = MeasureTextEx(app.font, labels[i], 15, 0).x + 18;
+        Rectangle br = { bx, bar.y + 5, bw, 24 };
+        bool hot = CheckCollisionPointRec(m, br);
+        DrawRectangleRec(br, hot ? CC_PAPER : CC_PAPER_HI);
+        DrawRectangleLinesEx(br, 2, CC_INK);
+        DrawTextEx(app.font, labels[i], (Vector2){ br.x + 9, br.y + 4 }, 15, 0, CC_INK);
+        if (hot && click) {
+            if (i == 0) {
+                if (!find_next(e)) cc_console_log("not found: %s", e->findBuf);
+            } else if (i == 1) {
+                char *sel = cc_buf_sel_text(&e->buf);
+                if (sel && strcmp(sel, e->findBuf) == 0) cc_buf_insert(&e->buf, e->replBuf);
+                free(sel);
+                find_next(e);
+            } else if (i == 2) {
+                cc_console_log("replaced %d occurrences", replace_all(e));
+            } else {
+                e->findOpen = false;
+            }
+        }
+        bx += bw + 6;
+    }
+}
+
+void cc_editor_draw(CcEditor *e, Rectangle r)
+{
+    CcBuffer *b = &e->buf;
+    Rectangle findBar = { 0 };
+    if (e->findOpen) {
+        findBar = (Rectangle){ r.x, r.y, r.width, 34 };
+        r.y += 34;
+        r.height -= 34;
+    }
+    handle_input(e, r);
+    relex(e);
+
+    DrawRectangleRec(r, CC_PAPER);
+    DrawRectangle((int)r.x, (int)r.y, ED_GUTTER, (int)r.height, CC_PAPER_HI);
+    DrawRectangle((int)(r.x + ED_GUTTER), (int)r.y, 1, (int)r.height, CC_PAPER_LO);
+
+    float cw = ed_charw();
+    float textX = r.x + ED_GUTTER + 10;
+    int y0, x0, y1, x1;
+    bool sel = cc_buf_has_sel(b);
+    if (sel) cc_buf_sel_range(b, &y0, &x0, &y1, &x1);
+
+    BeginScissorMode((int)r.x, (int)r.y, (int)r.width, (int)r.height);
+    char ex[1024];
+    CcTok toks[64];
+    int firstVis = (int)(e->scrollY / ED_ROWH);
+    Vector2 cursorPx = { 0 };
+
+    for (int y = firstVis; y < b->lineCount; y++) {
+        float py = r.y + y * ED_ROWH - e->scrollY;
+        if (py > r.y + r.height) break;
+        CcLine *l = &b->lines[y];
+
+        // current-line tint + selection background
+        if (y == b->cy && !sel)
+            DrawRectangle((int)(r.x + ED_GUTTER + 1), (int)py,
+                          (int)(r.width - ED_GUTTER - 1), ED_ROWH, CC_PAPER_HI);
+        if (sel && y >= y0 && y <= y1) {
+            int sxc = (y == y0) ? vis_col(l, x0) : 0;
+            int exc = (y == y1) ? vis_col(l, x1) : vis_col(l, l->len) + 1;
+            DrawRectangle((int)(textX + sxc * cw), (int)py,
+                          (int)((exc - sxc) * cw), ED_ROWH, CC_YELLOW);
+        }
+
+        DrawTextEx(app.font, TextFormat("%4d", y + 1),
+                   (Vector2){ r.x + 8, py + 2 }, ED_FONT, 0,
+                   y == b->cy ? CC_INK : CC_INK_SOFT);
+
+        // tokens: draw whole line in code color, then overlay colored tokens
+        expand_range(l, 0, l->len, ex, sizeof ex);
+        DrawTextEx(app.font, ex, (Vector2){ textX, py + 2 }, ED_FONT, 0, COL_CODE);
+        int st;
+        int n = cc_lex_line(l->s, l->len, e->lang, e->lexStates[y], toks, 64, &st);
+        for (int t = 0; t < n; t++) {
+            Color col = COL_CODE;
+            switch (toks[t].kind) {
+                case CC_TK_KEYWORD: col = COL_KEYWORD; break;
+                case CC_TK_STRING:  col = COL_STRING; break;
+                case CC_TK_COMMENT: col = COL_COMMENT; break;
+                case CC_TK_NUMBER:  col = COL_NUMBER; break;
+            }
+            int vs = vis_col(l, toks[t].start);
+            char tb[512];
+            expand_range(l, toks[t].start, toks[t].start + toks[t].len, tb, sizeof tb);
+            // erase the plain text under the token, then draw colored
+            Vector2 tp = { textX + vs * cw, py + 2 };
+            Color bg = (y == b->cy && !sel) ? CC_PAPER_HI : CC_PAPER;
+            if (sel && y >= y0 && y <= y1) {
+                int sxc = (y == y0) ? vis_col(l, x0) : 0;
+                int exc = (y == y1) ? vis_col(l, x1) : vis_col(l, l->len) + 1;
+                if (vs >= sxc && vs < exc) bg = CC_YELLOW;
+            }
+            DrawRectangle((int)tp.x, (int)py, (int)(MeasureTextEx(app.font, tb, ED_FONT, 0).x), ED_ROWH, bg);
+            DrawTextEx(app.font, tb, tp, ED_FONT, 0, col);
+        }
+
+        // cursor
+        if (y == b->cy) {
+            cursorPx = (Vector2){ textX + vis_col(l, b->cx) * cw, py };
+            bool blink = fmod(GetTime() - e->lastInput, 1.0) < 0.6;
+            if (blink)
+                DrawRectangle((int)cursorPx.x - 1, (int)py + 1, 2, ED_ROWH - 2, CC_INK);
+        }
+    }
+    EndScissorMode();
+
+    if (e->completing) cc_complete_draw(e, r, cursorPx, ED_ROWH);
+    if (e->findOpen) draw_find_bar(e, findBar);
+
+    // scrollbar
+    float maxScroll = b->lineCount * ED_ROWH - r.height;
+    if (maxScroll > 0) {
+        float frac = r.height / (b->lineCount * (float)ED_ROWH);
+        float barH = r.height * frac < 20 ? 20 : r.height * frac;
+        float barY = r.y + (e->scrollY / maxScroll) * (r.height - barH);
+        DrawRectangle((int)(r.x + r.width - 8), (int)barY, 4, (int)barH, CC_INK_SOFT);
+    }
+}
