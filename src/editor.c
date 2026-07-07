@@ -230,16 +230,22 @@ static void handle_input(CcEditor *e, Rectangle r)
     if (!e->findOpen && key_go(KEY_DELETE))    { cc_buf_delete_key(b); edited = true; }
 
     if (key_go(KEY_UP)) {
+        // while the popup is open Up/Down navigate it and must NOT set moved,
+        // or the moved-branch below would close the popup the same frame
         if (e->completing) { e->matchSel = (e->matchSel + e->matchCount - 1) % e->matchCount; }
-        else if (super) cc_buf_doc_start(b, shift);
-        else cc_buf_move(b, 0, -1, shift);
-        moved = true;
+        else {
+            if (super) cc_buf_doc_start(b, shift);
+            else cc_buf_move(b, 0, -1, shift);
+            moved = true;
+        }
     }
     if (key_go(KEY_DOWN)) {
         if (e->completing) { e->matchSel = (e->matchSel + 1) % e->matchCount; }
-        else if (super) cc_buf_doc_end(b, shift);
-        else cc_buf_move(b, 0, 1, shift);
-        moved = true;
+        else {
+            if (super) cc_buf_doc_end(b, shift);
+            else cc_buf_move(b, 0, 1, shift);
+            moved = true;
+        }
     }
     if (key_go(KEY_LEFT)) {
         if (super) cc_buf_home(b, shift);

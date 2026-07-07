@@ -64,9 +64,10 @@ int cc_song_note_at(const CcSong *s, int track, int tick, int pitch)
 
 typedef struct { const unsigned char *p, *end; } Rd;
 
-static int rd_u32(Rd *r) { int v = (r->p[0]<<24)|(r->p[1]<<16)|(r->p[2]<<8)|r->p[3]; r->p += 4; return v; }
-static int rd_u16(Rd *r) { int v = (r->p[0]<<8)|r->p[1]; r->p += 2; return v; }
-static int rd_u8(Rd *r) { return *r->p++; }
+// bounded primitives: a truncated file must fail gracefully, not over-read
+static int rd_u32(Rd *r) { if (r->p + 4 > r->end) { r->p = r->end; return 0; } unsigned v = ((unsigned)r->p[0]<<24)|((unsigned)r->p[1]<<16)|((unsigned)r->p[2]<<8)|r->p[3]; r->p += 4; return (int)v; }
+static int rd_u16(Rd *r) { if (r->p + 2 > r->end) { r->p = r->end; return 0; } int v = (r->p[0]<<8)|r->p[1]; r->p += 2; return v; }
+static int rd_u8(Rd *r) { return r->p < r->end ? *r->p++ : 0; }
 
 static int rd_vlq(Rd *r)
 {
@@ -100,6 +101,7 @@ bool cc_smf_read(CcSong *s, const char *path)
     fseek(f, 0, SEEK_SET);
     if (sz < 14 || sz > 4 * 1024 * 1024) { fclose(f); return false; }
     unsigned char *data = malloc((size_t)sz);
+    if (!data) { fclose(f); return false; }
     size_t got = fread(data, 1, (size_t)sz, f);
     fclose(f);
     if (got != (size_t)sz || memcmp(data, "MThd", 4) != 0) { free(data); return false; }
@@ -109,8 +111,9 @@ bool cc_smf_read(CcSong *s, const char *path)
     rd_u16(&r);                     // format
     int ntrk = rd_u16(&r);
     int division = rd_u16(&r);
+    // a malformed header length must not push the cursor outside the buffer
+    if (division <= 0 || hlen < 6 || (long)hlen + 8 > sz) { free(data); return false; }
     r.p = data + 8 + hlen;
-    if (division <= 0) { free(data); return false; }
 
     cc_song_init(s);
     s->trackCount = 0;
@@ -119,7 +122,8 @@ bool cc_smf_read(CcSong *s, const char *path)
         if (memcmp(r.p, "MTrk", 4) != 0) break;
         r.p += 4;
         int len = rd_u32(&r);
-        Rd tr = { r.p, r.p + len > r.end ? r.end : r.p + len };
+        if (len < 0 || r.p + len > r.end) len = (int)(r.end - r.p);   // truncated/malformed
+        Rd tr = { r.p, r.p + len };
         r.p += len;
 
         CcMTrack cur;
@@ -141,6 +145,7 @@ bool cc_smf_read(CcSong *s, const char *path)
             if (status == 0xFF) {                            // meta
                 int type = rd_u8(&tr);
                 int mlen = rd_vlq(&tr);
+                if (mlen > tr.end - tr.p) mlen = (int)(tr.end - tr.p);   // clamp to available
                 if (type == 0x51 && mlen == 3) {
                     int uspq = (tr.p[0]<<16)|(tr.p[1]<<8)|tr.p[2];
                     if (uspq > 0) s->bpm = (int)(60000000.0 / uspq + 0.5);
@@ -154,7 +159,8 @@ bool cc_smf_read(CcSong *s, const char *path)
             }
             int hi = status & 0xF0, ch = status & 0x0F;
             if (hi == 0x90 || hi == 0x80) {
-                int pitch = rd_u8(&tr), vel = rd_u8(&tr);
+                // mask to 7 bits: a corrupt data byte must not index pend[] OOB
+                int pitch = rd_u8(&tr) & 0x7F, vel = rd_u8(&tr) & 0x7F;
                 if (channel < 0) channel = ch;
                 if (hi == 0x90 && vel > 0) {
                     if (pendTick[pitch] < 0) { pendTick[pitch] = (int)tick; pendVel[pitch] = vel; }
@@ -175,6 +181,7 @@ bool cc_smf_read(CcSong *s, const char *path)
                 tr.p += 2;
             } else if (status == 0xF0 || status == 0xF7) {   // sysex
                 int mlen = rd_vlq(&tr);
+                if (mlen > tr.end - tr.p) mlen = (int)(tr.end - tr.p);   // clamp to available
                 tr.p += mlen;
             } else {
                 break;                                        // lost sync
