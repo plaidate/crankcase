@@ -1,5 +1,7 @@
 # Crankcase
 
+> Part of **[plAIdate](https://plaidate.github.io)** — AI-built 1-bit games, ports, and engines for the Playdate.
+
 A cross-platform IDE shell for Playdate development, built with raylib + raygui
 in a Playdate LCD theme (paper `#B0AEA7`, ink `#322F28`, accent `#FFC500`).
 
