@@ -107,3 +107,5 @@ exits.
 LSP integration · device serial console · new-image dialog · piano-roll
 velocity/drag editing · onion skin + cell reorder in imagetables ·
 undo coalescing and unicode input in the code editor.
+
+![Crankcase — code editor open on a Playdate Lua project](screenshot.png)
