@@ -47,7 +47,7 @@ typedef struct {
 typedef struct { long sample; long dur; int patch, pitch, vel; } SynthEv;
 
 static struct {
-    bool inited, ready, playing;
+    bool inited, ready, playing, loop;
     AudioStream stream;
     Voice voices[MAX_VOICES];
     SynthEv *evs;
@@ -201,6 +201,8 @@ void cc_synth_play(const CcSong *song)
     S.playing = true;
 }
 
+void cc_synth_set_loop(bool on) { S.loop = on; }
+
 void cc_synth_stop(void)
 {
     S.playing = false;
@@ -233,7 +235,10 @@ void cc_synth_pump(void)
                     voice_start(e->patch, e->pitch, e->vel, e->dur);
                 }
                 S.clock++;
-                if (S.clock > S.endSample) S.playing = false;
+                if (S.clock > S.endSample) {
+                    if (S.loop && S.endSample > 0) { S.clock = 0; S.evPos = 0; }
+                    else S.playing = false;
+                }
             }
             float mix = 0;
             for (int vi = 0; vi < MAX_VOICES; vi++)

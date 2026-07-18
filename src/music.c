@@ -66,6 +66,7 @@ bool cc_music_open(CcMusic *m, const char *path)
     if (!cc_smf_read(&m->song, path)) return false;
     m->pxPerTick = 40.0f / SNAP;        // 40 px per 16th
     m->durSel = 0;
+    m->sel = -1;
     m->scrollY = (HI_PITCH - 72) * ROW_H;   // roughly center on C5
     return true;
 }
@@ -125,6 +126,7 @@ void cc_music_draw(CcMusic *m, Rectangle r)
         if (cc_synth_playing()) cc_synth_stop();
         else cc_synth_play(sg);
     }
+    cc_synth_set_loop(m->loop);
 
     Vector2 mp = GetMousePosition();
 
@@ -157,23 +159,72 @@ void cc_music_draw(CcMusic *m, Rectangle r)
 
     if (m->track >= sg->trackCount) m->track = sg->trackCount - 1;
     if (m->track < 0) m->track = 0;
+    CcMTrack *tr = &sg->tracks[m->track];
+    if (m->sel >= tr->noteCount) m->sel = -1;
 
-    // roll interactions
+    // roll interactions: click empty = add + select; click a note = select;
+    // drag its body = move (snap tick + pitch); drag its right edge = resize;
+    // Backspace/Delete removes it, Up/Down nudge the selected note's velocity.
     int mtick = (int)((mp.x - roll.x + m->scrollX) / m->pxPerTick);
     int mpitch = HI_PITCH - (int)((mp.y - roll.y + m->scrollY) / ROW_H);
     bool inRoll = CheckCollisionPointRec(mp, roll) &&
                   mpitch >= LO_PITCH && mpitch <= HI_PITCH && mtick >= 0;
+
     if (inRoll && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         int hit = cc_song_note_at(sg, m->track, mtick, mpitch);
         music_undo_push(m);
         if (hit >= 0) {
-            cc_song_del_note(sg, m->track, hit);
+            m->sel = hit;
+            CcNote *n = &tr->notes[hit];
+            int handle = n->len > SNAP ? SNAP : n->len / 2 + 1;   // right-edge grab zone
+            if (mtick >= n->tick + n->len - handle) {
+                m->dragMode = 2;                                  // resize
+            } else {
+                m->dragMode = 1;                                  // move
+                m->dragTickOff = mtick - n->tick;
+            }
         } else {
             int snapped = (mtick / SNAP) * SNAP;
-            cc_song_add_note(sg, m->track, snapped, durTicks[m->durSel], mpitch, 100);
-            cc_synth_preview(sg->tracks[m->track].patch, mpitch);
+            if (cc_song_add_note(sg, m->track, snapped, durTicks[m->durSel], mpitch, 100)) {
+                m->sel = tr->noteCount - 1;
+                cc_synth_preview(tr->patch, mpitch);
+            }
+            m->dragMode = 0;
         }
         m->dirty = true;
+    }
+    if (m->dragMode && IsMouseButtonDown(MOUSE_BUTTON_LEFT) &&
+        m->sel >= 0 && m->sel < tr->noteCount) {
+        CcNote *n = &tr->notes[m->sel];
+        if (m->dragMode == 1) {                       // move: snap tick, repitch
+            int nt = ((mtick - m->dragTickOff) / SNAP) * SNAP;
+            n->tick = nt < 0 ? 0 : nt;
+            if (mpitch >= LO_PITCH && mpitch <= HI_PITCH && mpitch != n->pitch) {
+                n->pitch = mpitch;
+                cc_synth_preview(tr->patch, mpitch);
+            }
+        } else {                                      // resize: snap length, >= 1/16
+            int len = ((mtick - n->tick) / SNAP + 1) * SNAP;
+            n->len = len < SNAP ? SNAP : len;
+        }
+        m->dirty = true;
+    }
+    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) m->dragMode = 0;
+
+    if (m->sel >= 0 && m->sel < tr->noteCount) {
+        CcNote *n = &tr->notes[m->sel];
+        if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_DOWN)) {
+            music_undo_push(m);
+            int v = n->vel + (IsKeyPressed(KEY_UP) ? 8 : -8);
+            n->vel = v < 1 ? 1 : (v > 127 ? 127 : v);
+            m->dirty = true;
+        }
+        if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressed(KEY_DELETE)) {
+            music_undo_push(m);
+            cc_song_del_note(sg, m->track, m->sel);
+            m->sel = -1;
+            m->dirty = true;
+        }
     }
 
     // --- piano roll ---
@@ -209,8 +260,12 @@ void cc_music_draw(CcMusic *m, Rectangle r)
             if (px + pw < roll.x || px > roll.x + roll.width) continue;
             if (py + ROW_H < roll.y || py > roll.y + roll.height) continue;
             if (t == m->track) {
-                DrawRectangle((int)px, (int)py + 1, (int)fmaxf(pw - 1, 2), ROW_H - 2, CC_INK);
+                int vh = 2 + (ROW_H - 4) * n->vel / 127;    // bar height tracks velocity
+                float nw = fmaxf(pw - 1, 2);
+                DrawRectangle((int)px, (int)py + 1 + (ROW_H - 2 - vh), (int)nw, vh, CC_INK);
                 DrawRectangle((int)px + 1, (int)py + 2, 3, ROW_H - 4, CC_YELLOW);
+                if (i == m->sel)
+                    DrawRectangleLinesEx((Rectangle){ px, py + 1, nw, ROW_H - 2 }, 2, CC_YELLOW);
             } else {
                 DrawRectangleLines((int)px, (int)py + 1, (int)fmaxf(pw - 1, 2), ROW_H - 2,
                                    CC_INK_SOFT);
@@ -276,8 +331,10 @@ void cc_music_draw(CcMusic *m, Rectangle r)
         DrawTextEx(app.font, TextFormat("%d", sg->tracks[t].noteCount),
                    (Vector2){ row.x + 98, ty + 27 }, 14, 0, CC_INK_SOFT);
         if (CheckCollisionPointRec(mp, (Rectangle){ row.x, ty, row.width, 22 }) &&
-            IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             m->track = t;
+            m->sel = -1;
+        }
         ty += 58;
     }
     if (sg->trackCount < SMF_MAX_TRACKS &&
@@ -286,6 +343,7 @@ void cc_music_draw(CcMusic *m, Rectangle r)
         memset(&sg->tracks[sg->trackCount], 0, sizeof(CcMTrack));
         sg->tracks[sg->trackCount].patch = sg->trackCount % SMF_PATCHES;
         m->track = sg->trackCount++;
+        m->sel = -1;
         m->dirty = true;
     }
     if (sg->trackCount > 1 &&
@@ -295,6 +353,7 @@ void cc_music_draw(CcMusic *m, Rectangle r)
                 (size_t)(sg->trackCount - m->track - 1) * sizeof(CcMTrack));
         sg->trackCount--;
         if (m->track >= sg->trackCount) m->track = sg->trackCount - 1;
+        m->sel = -1;
         m->dirty = true;
     }
 
@@ -324,8 +383,16 @@ void cc_music_draw(CcMusic *m, Rectangle r)
             m->durSel = i;
         bx += 56;
     }
-    DrawTextEx(app.font, "click: add/remove   space: play   cmd+wheel: zoom",
-               (Vector2){ bx + 16, bar.y + 13 }, 14, 0, CC_INK_SOFT);
+    if (ui_button((Rectangle){ bx, bar.y + 7, 56, 28 }, "loop", m->loop))
+        m->loop = !m->loop;
+    bx += 64;
+    if (m->sel >= 0 && m->sel < sg->tracks[m->track].noteCount) {
+        DrawTextEx(app.font, TextFormat("vel %d", sg->tracks[m->track].notes[m->sel].vel),
+                   (Vector2){ bx + 2, bar.y + 13 }, 15, 0, CC_INK);
+        bx += 72;
+    }
+    DrawTextEx(app.font, "drag=move/resize  up/dn=vel  del  space=play",
+               (Vector2){ bx + 6, bar.y + 13 }, 13, 0, CC_INK_SOFT);
 }
 
 // autopilot: drop a few bars of notes and start playback for smoke shots

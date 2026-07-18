@@ -14,9 +14,9 @@ This is a **tool**, not a Playdate app — it produces no `.pdx` and has no
 
 ## Status (honest state of the tree)
 
-The top-level `README.md` tracks milestones M0–M6, and — despite the "M0"
+The top-level `README.md` tracks milestones M0–M7, and — despite the "M0"
 markers still scattered in a few source comments and the startup log — **M0
-through M6 are all implemented and working today**:
+through M7 are all implemented and working today**:
 
 - **M0** — project tree, image viewer, threaded build (`make` if there's a
   Makefile, else `pdc source <name>.pdx`), Simulator launch, build console.
@@ -37,6 +37,9 @@ through M6 are all implemented and working today**:
   imagetable, or a `.mid` song, then open it), **horizontal scroll** in the code
   editor, and the autocomplete database regenerated for **SDK 3.1.0** (1,480
   symbols).
+- **M7** — deeper editors: piano-roll note **select / drag-move / edge-resize**,
+  per-note **velocity** (Up/Down, drawn as bar height), and **loop** playback;
+  imagetable **frame reorder** + **onion skin**.
 
 The unit tests (`make test`) cover the raylib-free cores (buffer, canvas, grid,
 SMF) and pass. A full `-Wall -Wextra` build is warning-clean.
@@ -195,7 +198,9 @@ quartet, drawn into the tab content rectangle.
 - **`paint.c`** — the paint UI over `canvas.c`: PNG load (Bayer-4×4 dithered),
   `-table-w-h` filename → imagetable cell size, zoom/pan with checkerboard
   transparency, tool/colour/brush/pattern pickers, snapshot undo ring, a cached
-  GPU texture keyed on `version`, and grayscale+alpha PNG save.
+  GPU texture keyed on `version`, and grayscale+alpha PNG save. Imagetables add
+  frame stepping, reorder via `swap_frames` (swaps cell blocks, undoable), and
+  an onion-skin preview that ghosts the neighbouring frames.
 - **`tmapcore.c` / `tmapcore.h`** — raylib-free scanner that finds tile-map
   blocks (≥4 same-width quoted-string rows, also resolving `local NAME = "…"`
   constant rows) in a `CcBuffer`, and greps sibling `.lua` files for
@@ -229,7 +234,10 @@ quartet, drawn into the tab content rectangle.
 - **`music.c`** — the piano-roll UI over `smf.c` + `synth.c`: multi-track roll
   (active solid, others ghosted), key-column preview, patch cycling, transport
   and a live playhead from `cc_synth_tick`, with a whole-song snapshot undo
-  ring. Load/save via `smf.c`.
+  ring. Load/save via `smf.c`. Notes are selectable; drag the body to move
+  (snap tick + pitch) or the right edge to resize; Up/Down set the selected
+  note's velocity (rendered as bar height); a loop toggle drives
+  `cc_synth_set_loop`.
 - **`sfx.c`** — a standalone sfxr-style designer (uses raylib audio directly,
   not `synth.c`): 7 presets, wave + ADSR/slide/vibrato/duty sliders, a
   randomiser, live waveform preview, and 44.1 kHz 16-bit mono WAV export into
@@ -297,9 +305,9 @@ PLAYDATE_SDK_PATH=~/Developer/PlaydateSDK tools/gen_apidb.sh
 
 ## Roadmap (backlog)
 
-From `README.md`: LSP integration, device serial console, piano-roll
-velocity/note-drag editing, onion skin + cell reorder in imagetables, undo
-coalescing and unicode input in the code editor.
+From `README.md`: LSP integration, device serial console, undo coalescing and
+unicode input in the code editor, multi-select and copy/paste in the roll and
+imagetables.
 
 ### Notes for a future maintainer (from a code review pass)
 

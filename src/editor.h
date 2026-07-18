@@ -64,6 +64,7 @@ typedef struct {
     int cellW, cellH;
     int animFps;
     bool animPlay;
+    bool onion;             // ghost neighbouring frames behind the preview
     double animLast;
     int animFrame;
     // undo/redo: full-canvas snapshots
@@ -102,6 +103,10 @@ typedef struct {
     bool dirty;
     int track;              // selected track
     int durSel;             // index into the note-length row
+    int sel;                // selected note index in the active track, -1 = none
+    int dragMode;           // 0 none, 1 move, 2 resize
+    int dragTickOff;        // tick offset from note start when a move-drag grabbed
+    bool loop;              // loop playback at song end
     float pxPerTick;
     float scrollX, scrollY;
     CcSong *undos[CC_MUSIC_UNDO]; int undoCount;

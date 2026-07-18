@@ -29,8 +29,8 @@ zooms around the cursor (50%–3200%), right-drag pans, grid appears at ≥8×,
 transparency renders as a checkerboard, cmd+Z/shift+Z undo/redo (64 snapshot
 levels), cmd+S saves RGBA PNG the way pdc expects (alpha 0 = transparent).
 Files named `*-table-w-h.png` get the imagetable treatment: yellow cell grid
-plus a side panel playing the frames at an adjustable fps. Not yet: onion skin,
-cell reordering.
+plus a side panel playing the frames at an adjustable fps, with frame reorder and
+onion skin (M7). Not yet: marquee select, copy/paste.
 
 **M3** (current): tile map editor for the Tiles engine's string-grid format.
 Any Lua file containing runs of same-width quoted string rows (room
@@ -55,7 +55,7 @@ playhead. Files save as format-1 SMF at 480 TPQN with the patch name in the
 track-name meta and drums on channel 10 — the exact conventions
 `playdate.sound.sequence` + midiplayer expect, so a song auditioned here
 plays on device unchanged. cmd+Z undo, cmd+S save, tempo ±5 bpm.
-Not yet: velocity editing, note drag/resize, loop playback.
+Not yet: multi-note selection, copy/paste.
 
 **M5** (current):
 - **Font editor** — `.fnt` files open as a glyph grid rendered from the
@@ -90,6 +90,16 @@ Not yet: velocity editing, note drag/resize, loop playback.
   `exitToLauncher`, `getLocalizedText`, `network.https`, the `bitcrusher`
   depth/downsampling setters, `getPowerStatus`, `markDirtyRect`, …).
 
+**M7** (current): deeper editors —
+- **Music** piano roll: click a note to select it, **drag its body to move**
+  (snapping tick + pitch) or **its right edge to resize**, Backspace/Delete to
+  remove; **Up/Down nudge the selected note's velocity** and notes render as
+  bars whose height tracks velocity; a **loop** toggle wraps playback at the
+  song's end.
+- **Paint** imagetables: step frames with `<`/`>`, **reorder** them by swapping
+  with a neighbour (`move <`/`>`), and toggle **onion skin** to ghost the
+  previous and next frames behind the one you're viewing.
+
 Run `make test` for the headless buffer + canvas + grid + SMF unit tests.
 
 ## Build
@@ -117,8 +127,7 @@ exits.
 
 ## Roadmap (backlog)
 
-LSP integration · device serial console · piano-roll velocity/drag editing ·
-onion skin + cell reorder in imagetables · undo coalescing and unicode input in
-the code editor.
+LSP integration · device serial console · undo coalescing and unicode input in
+the code editor · multi-select and copy/paste in the roll and imagetables.
 
 ![Crankcase — code editor open on a Playdate Lua project](screenshot.png)

@@ -198,6 +198,25 @@ static void refresh_tex(CcPaint *p)
     p->texVersion = p->version;
 }
 
+// swap two imagetable frames' pixels (frame index = row-major over the sheet)
+static void swap_frames(CcPaint *p, int a, int b)
+{
+    if (p->cellW <= 0) return;
+    int cols = p->cv.w / p->cellW;
+    int frames = cols * (p->cv.h / p->cellH);
+    if (a < 0 || b < 0 || a >= frames || b >= frames || a == b) return;
+    int ax = (a % cols) * p->cellW, ay = (a / cols) * p->cellH;
+    int bx = (b % cols) * p->cellW, by = (b / cols) * p->cellH;
+    for (int y = 0; y < p->cellH; y++)
+        for (int x = 0; x < p->cellW; x++) {
+            int ia = (ay + y) * p->cv.w + (ax + x);
+            int ib = (by + y) * p->cv.w + (bx + x);
+            unsigned char t = p->cv.px[ia];
+            p->cv.px[ia] = p->cv.px[ib];
+            p->cv.px[ib] = t;
+        }
+}
+
 // --- UI helpers ------------------------------------------------------------------
 
 static bool tool_button(Rectangle r, int icon, bool active, const char *fallback)
@@ -474,6 +493,17 @@ void cc_paint_draw(CcPaint *p, Rectangle r)
         Rectangle fr = { side.x + (SIDE_W - p->cellW * fs) / 2, sy,
                          (float)p->cellW * fs, (float)p->cellH * fs };
         DrawRectangleRec(fr, PX_WHITE);
+        // onion skin: ghost the previous + next frame behind the current one
+        if (p->onion && frames > 1) {
+            int nb[2] = { (p->animFrame + frames - 1) % frames, (p->animFrame + 1) % frames };
+            Color ghost = { 0x24, 0x21, 0x1B, 70 };
+            for (int k = 0; k < 2; k++) {
+                Rectangle gs = { (float)(nb[k] % cols) * p->cellW,
+                                 (float)(nb[k] / cols) * p->cellH,
+                                 (float)p->cellW, (float)p->cellH };
+                DrawTexturePro(p->tex, gs, fr, (Vector2){ 0, 0 }, 0, ghost);
+            }
+        }
         Rectangle src = { (float)(p->animFrame % cols) * p->cellW,
                           (float)(p->animFrame / cols) * p->cellH,
                           (float)p->cellW, (float)p->cellH };
@@ -482,6 +512,7 @@ void cc_paint_draw(CcPaint *p, Rectangle r)
                              2, CC_INK);
         sy += fr.height + 14;
 
+        // transport
         if (tool_button((Rectangle){ side.x + 12, sy, 34, 28 },
                         p->animPlay ? ICON_PLAYER_PAUSE : ICON_PLAYER_PLAY, false, NULL))
             p->animPlay = !p->animPlay;
@@ -489,11 +520,33 @@ void cc_paint_draw(CcPaint *p, Rectangle r)
             p->animFps--;
         if (tool_button((Rectangle){ side.x + 84, sy, 28, 28 }, -1, false, "+") && p->animFps < 50)
             p->animFps++;
-        DrawTextEx(app.font, TextFormat("%d fps", p->animFps),
-                   (Vector2){ side.x + 120, sy + 5 }, 16, 0, CC_INK);
+        DrawTextEx(app.font, TextFormat("%dfps", p->animFps),
+                   (Vector2){ side.x + 118, sy + 5 }, 16, 0, CC_INK);
         sy += 36;
-        DrawTextEx(app.font, TextFormat("frame %d", p->animFrame + 1),
-                   (Vector2){ side.x + 12, sy }, 16, 0, CC_INK_SOFT);
+
+        // frame select (pauses playback) + reorder (swap with neighbour)
+        if (tool_button((Rectangle){ side.x + 12, sy, 28, 26 }, -1, false, "<")) {
+            p->animPlay = false; p->animFrame = (p->animFrame + frames - 1) % frames;
+        }
+        DrawTextEx(app.font, TextFormat("frm %d/%d", p->animFrame + 1, frames),
+                   (Vector2){ side.x + 46, sy + 4 }, 15, 0, CC_INK);
+        if (tool_button((Rectangle){ side.x + 150, sy, 28, 26 }, -1, false, ">")) {
+            p->animPlay = false; p->animFrame = (p->animFrame + 1) % frames;
+        }
+        sy += 34;
+        DrawTextEx(app.font, "move", (Vector2){ side.x + 12, sy + 4 }, 15, 0, CC_INK_SOFT);
+        if (tool_button((Rectangle){ side.x + 58, sy, 28, 26 }, -1, false, "<") && frames > 1) {
+            int to = (p->animFrame + frames - 1) % frames;
+            undo_push(p); swap_frames(p, p->animFrame, to);
+            p->animFrame = to; p->animPlay = false; p->version++; p->dirty = true;
+        }
+        if (tool_button((Rectangle){ side.x + 90, sy, 28, 26 }, -1, false, ">") && frames > 1) {
+            int to = (p->animFrame + 1) % frames;
+            undo_push(p); swap_frames(p, p->animFrame, to);
+            p->animFrame = to; p->animPlay = false; p->version++; p->dirty = true;
+        }
+        if (tool_button((Rectangle){ side.x + 128, sy, 50, 26 }, -1, p->onion, "onion"))
+            p->onion = !p->onion;
     } else {
         DrawTextEx(app.font, "preview", (Vector2){ side.x + 12, sy }, 16, 0, CC_INK);
         sy += 24;
