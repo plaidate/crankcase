@@ -62,6 +62,7 @@ typedef struct {
     bool apNewDemo;
     bool apFindDemo;
     bool apMultiDemo;
+    bool apLspDemo;
     int  frame;
     int  buildDoneFrame;
     int  runFrame;
@@ -100,6 +101,14 @@ bool cc_search_definition(const char *word, char *outFile, size_t cap, int *outL
 
 // build.c
 void cc_build_start(void);
+
+// lsp.c — Language Server Protocol client (lua-language-server): live diagnostics
+void cc_lsp_start(const char *root);
+void cc_lsp_stop(void);
+bool cc_lsp_running(void);
+void cc_lsp_sync(const char *path, const char *text, bool open);
+int  cc_lsp_diag_lines(const char *path, int *out, int max);
+const char *cc_lsp_diag_msg(const char *path, int line);
 
 // run.c
 void cc_run_simulator(void);

@@ -103,6 +103,22 @@ static void relex(CcEditor *e)
 
 // --- lifecycle -----------------------------------------------------------------
 
+// serialize the buffer to a newline-joined string (caller frees) — for the LSP
+static char *ed_text(CcBuffer *b)
+{
+    size_t total = 1;
+    for (int i = 0; i < b->lineCount; i++) total += (size_t)b->lines[i].len + 1;
+    char *out = malloc(total);
+    size_t o = 0;
+    for (int i = 0; i < b->lineCount; i++) {
+        memcpy(out + o, b->lines[i].s, (size_t)b->lines[i].len);
+        o += (size_t)b->lines[i].len;
+        if (i + 1 < b->lineCount) out[o++] = '\n';
+    }
+    out[o] = '\0';
+    return out;
+}
+
 void cc_editor_open(CcEditor *e, const char *path)
 {
     memset(e, 0, sizeof *e);
@@ -113,6 +129,14 @@ void cc_editor_open(CcEditor *e, const char *path)
     }
     e->lang = cc_lang_for_path(path);
     e->lexVersion = -1;
+
+    const char *dot = strrchr(path, '.');
+    if (dot && strcmp(dot, ".lua") == 0 && app.project.open) {
+        cc_lsp_start(app.project.root);           // idempotent
+        char *t = ed_text(&e->buf);
+        cc_lsp_sync(path, t, true);
+        free(t);
+    }
 }
 
 void cc_editor_free(CcEditor *e)
@@ -501,8 +525,12 @@ static void handle_input(CcEditor *e, Rectangle r)
             edited = true;
         }
         if (IsKeyPressed(KEY_S)) {
-            if (cc_buf_save(b)) cc_console_log("saved %s", b->path);
-            else cc_console_log("save FAILED: %s", b->path);
+            if (cc_buf_save(b)) {
+                cc_console_log("saved %s", b->path);
+                char *t = ed_text(b);              // refresh LSP diagnostics
+                cc_lsp_sync(b->path, t, false);
+                free(t);
+            } else cc_console_log("save FAILED: %s", b->path);
         }
         if (IsKeyPressed(KEY_G)) {          // go to definition of the word under the cursor
             char w[128];
@@ -658,10 +686,17 @@ void cc_editor_draw(CcEditor *e, Rectangle r)
     int firstVis = (int)(e->scrollY / ED_ROWH);
     Vector2 cursorPx = { 0 };
 
+    // LSP diagnostics for this file (0-based lines)
+    int diagL[128];
+    int nDiag = cc_lsp_diag_lines(b->path, diagL, 128);
+
     // gutter line numbers — fixed, never horizontally scrolled or clipped by text
     for (int y = firstVis; y < b->lineCount; y++) {
         float py = r.y + y * ED_ROWH - e->scrollY;
         if (py > r.y + r.height) break;
+        bool diag = false;
+        for (int k = 0; k < nDiag; k++) if (diagL[k] == y) { diag = true; break; }
+        if (diag) DrawRectangle((int)r.x + 2, (int)py + ED_ROWH / 2 - 3, 6, 6, CC_YELLOW);
         DrawTextEx(app.font, TextFormat("%4d", y + 1),
                    (Vector2){ r.x + 8, py + 2 }, ED_FONT, 0,
                    y == b->cy ? CC_INK : CC_INK_SOFT);
@@ -712,6 +747,13 @@ void cc_editor_draw(CcEditor *e, Rectangle r)
             }
             DrawRectangle((int)tp.x, (int)py, (int)(MeasureTextEx(app.font, tb, ED_FONT, 0).x), ED_ROWH, bg);
             DrawTextEx(app.font, tb, tp, ED_FONT, 0, col);
+        }
+
+        // diagnostic underline
+        for (int k = 0; k < nDiag; k++) if (diagL[k] == y) {
+            DrawRectangle((int)(r.x + ED_GUTTER + 1), (int)(py + ED_ROWH - 2),
+                          (int)(r.width - ED_GUTTER - 1), 1, CC_YELLOW);
+            break;
         }
 
         // cursor

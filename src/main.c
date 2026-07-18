@@ -130,6 +130,7 @@ int main(int argc, char **argv)
         else if (strcmp(argv[i], "--new-demo") == 0) app.apNewDemo = true;
         else if (strcmp(argv[i], "--find-demo") == 0) app.apFindDemo = true;
         else if (strcmp(argv[i], "--multi-demo") == 0) app.apMultiDemo = true;
+        else if (strcmp(argv[i], "--lsp-demo") == 0) app.apLspDemo = true;
         else if (strcmp(argv[i], "--shot") == 0 && i + 1 < argc) {
             app.apShot = true;
             strncpy(app.apShotPath, argv[++i], sizeof app.apShotPath - 1);
@@ -265,7 +266,7 @@ int main(int argc, char **argv)
                 if (app.runFrame && app.frame >= app.runFrame + 240) shotNow = true;
             } else if (app.apBuild) {
                 if (app.buildDoneFrame && app.frame >= app.buildDoneFrame + 30) shotNow = true;
-            } else if (app.frame >= (app.apMusicDemo ? 240 : 90)) shotNow = true;
+            } else if (app.frame >= (app.apLspDemo ? 1800 : app.apMusicDemo ? 240 : 90)) shotNow = true;
         }
 
         cc_synth_pump();
@@ -334,6 +335,7 @@ int main(int argc, char **argv)
         }
     }
 
+    cc_lsp_stop();
     cc_synth_shutdown();
     CloseWindow();
     return 0;
