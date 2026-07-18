@@ -230,6 +230,7 @@ static void draw_pattern_swatch(Rectangle r, int patIdx)
 
 void cc_paint_draw(CcPaint *p, Rectangle r)
 {
+    if (cc_newdoc_active()) return;   // the New-document modal owns input
     Rectangle tools = { r.x, r.y, TOOLBAR_W, r.height - PATBAR_H };
     Rectangle pats  = { r.x, r.y + r.height - PATBAR_H, r.width, PATBAR_H };
     Rectangle side  = { r.x + r.width - SIDE_W, r.y, SIDE_W, r.height - PATBAR_H };

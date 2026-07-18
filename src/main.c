@@ -63,6 +63,10 @@ static void toolbar_draw(Rectangle r)
         cc_open_dialog_start();
     x += 122;
 
+    if (GuiButton((Rectangle){ x, y, 90, h }, GuiIconText(ICON_FILE_ADD, "New")))
+        cc_newdoc_open();
+    x += 102;
+
     if (building) GuiDisable();
     if (GuiButton((Rectangle){ x, y, 110, h }, GuiIconText(ICON_GEAR, "Build")))
         cc_build_start();
@@ -119,6 +123,7 @@ int main(int argc, char **argv)
         else if (strcmp(argv[i], "--map-demo") == 0) app.apMapDemo = true;
         else if (strcmp(argv[i], "--music-demo") == 0) app.apMusicDemo = true;
         else if (strcmp(argv[i], "--sfx-demo") == 0) app.apSfxDemo = true;
+        else if (strcmp(argv[i], "--new-demo") == 0) app.apNewDemo = true;
         else if (strcmp(argv[i], "--shot") == 0 && i + 1 < argc) {
             app.apShot = true;
             strncpy(app.apShotPath, argv[++i], sizeof app.apShotPath - 1);
@@ -190,6 +195,8 @@ int main(int argc, char **argv)
             CcDoc *d = cc_tabs_active();
             if (d && d->type == CC_DOC_PAINT) cc_paint_demo(&d->pn);
         }
+        if (app.apNewDemo && app.frame == 15) cc_newdoc_demo();
+        if (app.apNewDemo && app.frame == 60) cc_newdoc_confirm();   // create + open it
         if (app.apSfxDemo && app.frame == 15) cc_tabs_open_sfx();
         if (app.apSfxDemo && app.frame == 45) {
             CcDoc *d = cc_tabs_active();
@@ -250,6 +257,9 @@ int main(int argc, char **argv)
         BeginDrawing();
         ClearBackground(CC_PAPER);
 
+        bool modal = cc_newdoc_active();
+        if (modal) GuiLock();   // freeze the shell's raygui controls behind the modal
+
         cc_tabs_draw(rView);
         cc_tree_draw(rTree);
         cc_console_draw(rConsole);
@@ -280,6 +290,9 @@ int main(int argc, char **argv)
         else
             statusText = app.project.open ? app.project.root : "no project";
         GuiStatusBar(rStatus, statusText);
+
+        if (modal) GuiUnlock();
+        cc_newdoc_draw();
 
         EndDrawing();
 

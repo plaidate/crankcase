@@ -17,10 +17,9 @@ build console.
 **M1** (current): code editor — tabs, editing with undo/redo (cmd+Z /
 cmd+shift+Z), clipboard (cmd+C/X/V), select-all, word/line/doc movement,
 mouse selection, auto-indent, save (cmd+S, and auto-save on Build), Lua/C
-syntax highlighting, and offline Playdate API autocomplete (1,446 symbols
+syntax highlighting, and offline Playdate API autocomplete (1,480 symbols
 generated from the SDK docs by `tools/gen_apidb.sh`; Tab/Enter accepts,
-arrows navigate, Esc closes). Not yet: find/replace, horizontal scroll for
-long lines, unicode input.
+arrows navigate, Esc closes). Not yet: unicode input, undo coalescing.
 
 **M2** (current): 1-bit paint editor — opening any `.png` gives pencil / line /
 rect / filled rect / ellipse / flood fill with black/white/transparent
@@ -30,8 +29,8 @@ zooms around the cursor (50%–3200%), right-drag pans, grid appears at ≥8×,
 transparency renders as a checkerboard, cmd+Z/shift+Z undo/redo (64 snapshot
 levels), cmd+S saves RGBA PNG the way pdc expects (alpha 0 = transparent).
 Files named `*-table-w-h.png` get the imagetable treatment: yellow cell grid
-plus a side panel playing the frames at an adjustable fps. Not yet: new-image
-creation, PNG import dithering, onion skin, cell reordering.
+plus a side panel playing the frames at an adjustable fps. Not yet: onion skin,
+cell reordering.
 
 **M3** (current): tile map editor for the Tiles engine's string-grid format.
 Any Lua file containing runs of same-width quoted string rows (room
@@ -77,6 +76,20 @@ Not yet: velocity editing, note drag/resize, loop playback.
   dither, so grayscale/color art lands with the Playdate look instead of a
   hard threshold (pure black/white pixels are unaffected).
 
+**M6** (current): creation & polish —
+- **New document** (toolbar **New**): create a source **File** (an empty buffer,
+  written on cmd+S / Build), a 1-bit **Image** (plain W×H, or an imagetable given
+  cell + grid dimensions — saved as a blank transparent PNG named
+  `name-table-w-h.png`), or a **Song** (a fresh 120 bpm one-track `.mid`). Each
+  lands in the project's `source/` (or root) and opens straight into its editor.
+  A modal, dimmed backdrop; Esc/Cancel dismiss, Enter/Create confirms.
+- **Horizontal scroll** in the code editor: long lines no longer clip — the view
+  follows the cursor, shift+wheel and trackpad-x scroll sideways, and a
+  horizontal scrollbar appears when the widest visible line overflows.
+- Autocomplete database **regenerated for SDK 3.1.0** (1,480 symbols; now covers
+  `exitToLauncher`, `getLocalizedText`, `network.https`, the `bitcrusher`
+  depth/downsampling setters, `getPowerStatus`, `markDirtyRect`, …).
+
 Run `make test` for the headless buffer + canvas + grid + SMF unit tests.
 
 ## Build
@@ -104,8 +117,8 @@ exits.
 
 ## Roadmap (backlog)
 
-LSP integration · device serial console · new-image dialog · piano-roll
-velocity/drag editing · onion skin + cell reorder in imagetables ·
-undo coalescing and unicode input in the code editor.
+LSP integration · device serial console · piano-roll velocity/drag editing ·
+onion skin + cell reorder in imagetables · undo coalescing and unicode input in
+the code editor.
 
 ![Crankcase — code editor open on a Playdate Lua project](screenshot.png)

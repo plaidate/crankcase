@@ -144,3 +144,25 @@ bool cc_project_open(const char *path)
                    (p->hasSource ? "pdc" : "none detected"));
     return true;
 }
+
+// Re-scan the file tree in place after a file is created/deleted, WITHOUT the
+// tab-closing reset that cc_project_open does (that would drop open documents).
+void cc_project_rescan(void)
+{
+    CcProject *p = &app.project;
+    if (!p->open) return;
+
+    char probe[CC_PATH_MAX];
+    snprintf(probe, sizeof probe, "%s/Makefile", p->root);
+    p->hasMakefile = is_file(probe);
+    snprintf(probe, sizeof probe, "%s/source", p->root);
+    p->hasSource = is_dir(probe);
+    if (!p->hasSource) {
+        snprintf(probe, sizeof probe, "%s/Source", p->root);
+        p->hasSource = is_dir(probe);
+    }
+
+    p->nodeCount = 0;
+    scan_dir(p, p->root, 0);
+    if (p->selected >= p->nodeCount) p->selected = -1;
+}

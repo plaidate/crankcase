@@ -100,6 +100,7 @@ static void grid_fill(CcDoc *d, const CcGridBlock *blk, int x, int y, char ch)
 
 void cc_tmap_draw(CcDoc *d, Rectangle r)
 {
+    if (cc_newdoc_active()) return;   // the New-document modal owns input
     CcTmap *t = &d->tm;
     CcBuffer *b = &d->ed.buf;
     cc_tmap_refresh(d);

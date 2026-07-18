@@ -106,6 +106,7 @@ static bool ui_button(Rectangle r, const char *label, bool active)
 
 void cc_music_draw(CcMusic *m, Rectangle r)
 {
+    if (cc_newdoc_active()) return;   // the New-document modal owns input
     CcSong *sg = &m->song;
     Rectangle bar    = { r.x, r.y, r.width, BAR_H };
     Rectangle tracks = { r.x, r.y + BAR_H, TRACKS_W, r.height - BAR_H };

@@ -59,6 +59,7 @@ typedef struct {
     bool apMapDemo;
     bool apMusicDemo;
     bool apSfxDemo;
+    bool apNewDemo;
     int  frame;
     int  buildDoneFrame;
     int  runFrame;
@@ -76,6 +77,14 @@ void cc_console_draw(Rectangle r);
 
 // project.c
 bool cc_project_open(const char *path);
+void cc_project_rescan(void);       // re-scan the tree in place (keeps open tabs)
+
+// newdoc.c — "New document" modal: create a file / 1-bit image / MIDI song
+void cc_newdoc_open(void);
+void cc_newdoc_draw(void);
+void cc_newdoc_demo(void);          // autopilot: open the modal pre-filled for a shot
+void cc_newdoc_confirm(void);       // create the pending document (Enter / autopilot)
+bool cc_newdoc_active(void);
 
 // tree.c
 void cc_tree_draw(Rectangle r);

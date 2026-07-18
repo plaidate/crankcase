@@ -107,12 +107,23 @@ void cc_editor_free(CcEditor *e)
 
 static bool key_go(int key) { return IsKeyPressed(key) || IsKeyPressedRepeat(key); }
 
+// visual x (px, relative to the text origin) of a byte column on a line
+static float col_px(const CcLine *l, int x) { return vis_col(l, x) * ed_charw(); }
+
 static void ensure_visible(CcEditor *e, Rectangle r)
 {
     float top = e->buf.cy * ED_ROWH;
     if (top < e->scrollY) e->scrollY = top;
     if (top + ED_ROWH > e->scrollY + r.height) e->scrollY = top + ED_ROWH - r.height;
     if (e->scrollY < 0) e->scrollY = 0;
+
+    // horizontal: keep the cursor column inside the text viewport
+    float cw = ed_charw();
+    float curX = col_px(&e->buf.lines[e->buf.cy], e->buf.cx);
+    float viewW = r.width - ED_GUTTER - 24;
+    if (curX < e->scrollX) e->scrollX = curX;
+    if (curX + cw > e->scrollX + viewW) e->scrollX = curX + cw - viewW;
+    if (e->scrollX < 0) e->scrollX = 0;
 }
 
 // find next occurrence of e->findBuf from the cursor; selects it. wraps.
@@ -156,6 +167,7 @@ static int replace_all(CcEditor *e)
 
 static void handle_input(CcEditor *e, Rectangle r)
 {
+    if (cc_newdoc_active()) return;   // the New-document modal owns input
     CcBuffer *b = &e->buf;
     bool super = IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
     bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
@@ -294,12 +306,16 @@ static void handle_input(CcEditor *e, Rectangle r)
     Vector2 m = GetMousePosition();
     Rectangle text = { r.x + ED_GUTTER, r.y, r.width - ED_GUTTER, r.height };
     if (CheckCollisionPointRec(m, r)) {
-        float wheel = GetMouseWheelMove();
-        if (wheel != 0) e->scrollY -= wheel * ED_ROWH * 3;
+        Vector2 wv = GetMouseWheelMoveV();
+        if (shift) e->scrollX -= wv.y * ed_charw() * 3;   // shift+wheel = horizontal
+        else {
+            e->scrollY -= wv.y * ED_ROWH * 3;
+            e->scrollX -= wv.x * ed_charw() * 3;          // trackpad horizontal swipe
+        }
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             int y = (int)((m.y - r.y + e->scrollY) / ED_ROWH);
             y = y < 0 ? 0 : (y >= b->lineCount ? b->lineCount - 1 : y);
-            int vx = (int)roundf((m.x - text.x - 10) / ed_charw());
+            int vx = (int)roundf((m.x - text.x - 10 + e->scrollX) / ed_charw());
             cc_buf_set_cursor(b, y, col_from_vis(&b->lines[y], vx < 0 ? 0 : vx), shift);
             moved = true;
         }
@@ -308,7 +324,7 @@ static void handle_input(CcEditor *e, Rectangle r)
         CheckCollisionPointRec(m, text)) {
         int y = (int)((m.y - r.y + e->scrollY) / ED_ROWH);
         y = y < 0 ? 0 : (y >= b->lineCount ? b->lineCount - 1 : y);
-        int vx = (int)roundf((m.x - text.x - 10) / ed_charw());
+        int vx = (int)roundf((m.x - text.x - 10 + e->scrollX) / ed_charw());
         cc_buf_set_cursor(b, y, col_from_vis(&b->lines[y], vx < 0 ? 0 : vx), true);
     }
 
@@ -316,6 +332,23 @@ static void handle_input(CcEditor *e, Rectangle r)
     if (maxScroll < 0) maxScroll = 0;
     if (e->scrollY < 0) e->scrollY = 0;
     if (e->scrollY > maxScroll) e->scrollY = maxScroll;
+
+    // horizontal clamp against the widest currently-visible line
+    {
+        float cw = ed_charw();
+        int firstVis = (int)(e->scrollY / ED_ROWH);
+        int lastVis = firstVis + (int)(r.height / ED_ROWH) + 1;
+        if (lastVis > b->lineCount) lastVis = b->lineCount;
+        int maxVis = 0;
+        for (int y = firstVis; y < lastVis && y >= 0; y++) {
+            int v = vis_col(&b->lines[y], b->lines[y].len);
+            if (v > maxVis) maxVis = v;
+        }
+        float maxScrollX = maxVis * cw - (r.width - ED_GUTTER - 24);
+        if (maxScrollX < 0) maxScrollX = 0;
+        if (e->scrollX < 0) e->scrollX = 0;
+        if (e->scrollX > maxScrollX) e->scrollX = maxScrollX;
+    }
 
     if (edited) {
         e->lastInput = GetTime();
@@ -398,17 +431,28 @@ void cc_editor_draw(CcEditor *e, Rectangle r)
     DrawRectangle((int)(r.x + ED_GUTTER), (int)r.y, 1, (int)r.height, CC_PAPER_LO);
 
     float cw = ed_charw();
-    float textX = r.x + ED_GUTTER + 10;
+    float textX = r.x + ED_GUTTER + 10 - e->scrollX;   // horizontal scroll offset
     int y0, x0, y1, x1;
     bool sel = cc_buf_has_sel(b);
     if (sel) cc_buf_sel_range(b, &y0, &x0, &y1, &x1);
 
-    BeginScissorMode((int)r.x, (int)r.y, (int)r.width, (int)r.height);
     char ex[1024];
     CcTok toks[64];
     int firstVis = (int)(e->scrollY / ED_ROWH);
     Vector2 cursorPx = { 0 };
 
+    // gutter line numbers — fixed, never horizontally scrolled or clipped by text
+    for (int y = firstVis; y < b->lineCount; y++) {
+        float py = r.y + y * ED_ROWH - e->scrollY;
+        if (py > r.y + r.height) break;
+        DrawTextEx(app.font, TextFormat("%4d", y + 1),
+                   (Vector2){ r.x + 8, py + 2 }, ED_FONT, 0,
+                   y == b->cy ? CC_INK : CC_INK_SOFT);
+    }
+
+    // text region — clipped so horizontally-scrolled glyphs never spill the gutter
+    BeginScissorMode((int)(r.x + ED_GUTTER + 1), (int)r.y,
+                     (int)(r.width - ED_GUTTER - 1), (int)r.height);
     for (int y = firstVis; y < b->lineCount; y++) {
         float py = r.y + y * ED_ROWH - e->scrollY;
         if (py > r.y + r.height) break;
@@ -424,10 +468,6 @@ void cc_editor_draw(CcEditor *e, Rectangle r)
             DrawRectangle((int)(textX + sxc * cw), (int)py,
                           (int)((exc - sxc) * cw), ED_ROWH, CC_YELLOW);
         }
-
-        DrawTextEx(app.font, TextFormat("%4d", y + 1),
-                   (Vector2){ r.x + 8, py + 2 }, ED_FONT, 0,
-                   y == b->cy ? CC_INK : CC_INK_SOFT);
 
         // tokens: draw whole line in code color, then overlay colored tokens
         expand_range(l, 0, l->len, ex, sizeof ex);
@@ -470,12 +510,32 @@ void cc_editor_draw(CcEditor *e, Rectangle r)
     if (e->completing) cc_complete_draw(e, r, cursorPx, ED_ROWH);
     if (e->findOpen) draw_find_bar(e, findBar);
 
-    // scrollbar
+    // vertical scrollbar
     float maxScroll = b->lineCount * ED_ROWH - r.height;
     if (maxScroll > 0) {
         float frac = r.height / (b->lineCount * (float)ED_ROWH);
         float barH = r.height * frac < 20 ? 20 : r.height * frac;
         float barY = r.y + (e->scrollY / maxScroll) * (r.height - barH);
         DrawRectangle((int)(r.x + r.width - 8), (int)barY, 4, (int)barH, CC_INK_SOFT);
+    }
+
+    // horizontal scrollbar (only when the widest visible line overflows)
+    {
+        float viewW = r.width - ED_GUTTER - 1;
+        int lastVis = firstVis + (int)(r.height / ED_ROWH) + 1;
+        if (lastVis > b->lineCount) lastVis = b->lineCount;
+        int maxVis = 0;
+        for (int y = firstVis; y < lastVis && y >= 0; y++) {
+            int v = vis_col(&b->lines[y], b->lines[y].len);
+            if (v > maxVis) maxVis = v;
+        }
+        float contentW = maxVis * cw + 20;
+        if (contentW > viewW) {
+            float frac = viewW / contentW;
+            float barW = viewW * frac < 24 ? 24 : viewW * frac;
+            float maxSX = contentW - viewW;
+            float barX = (r.x + ED_GUTTER + 1) + (e->scrollX / maxSX) * (viewW - barW);
+            DrawRectangle((int)barX, (int)(r.y + r.height - 5), (int)barW, 3, CC_INK_SOFT);
+        }
     }
 }

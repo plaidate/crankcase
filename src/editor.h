@@ -16,6 +16,7 @@ typedef struct {
     CcBuffer buf;
     CcLang lang;
     float scrollY;
+    float scrollX;      // horizontal scroll (px) for long lines
     double lastInput;   // for cursor blink reset
     int *lexStates;     // state entering each line (cache)
     int lexCap;

@@ -14,15 +14,16 @@ This is a **tool**, not a Playdate app — it produces no `.pdx` and has no
 
 ## Status (honest state of the tree)
 
-The top-level `README.md` tracks milestones M0–M5, and — despite the "M0"
+The top-level `README.md` tracks milestones M0–M6, and — despite the "M0"
 markers still scattered in a few source comments and the startup log — **M0
-through M5 are all implemented and working today**:
+through M6 are all implemented and working today**:
 
 - **M0** — project tree, image viewer, threaded build (`make` if there's a
   Makefile, else `pdc source <name>.pdx`), Simulator launch, build console.
 - **M1** — code editor: tabs, undo/redo, clipboard, word/line/doc movement,
   mouse selection, auto-indent, save (and auto-save on build), Lua/C syntax
-  highlighting, offline Playdate API autocomplete (1,446 symbols).
+  highlighting, horizontal scroll, offline Playdate API autocomplete (1,480
+  symbols).
 - **M2** — 1-bit paint editor for `.png`: pencil/line/rect/ellipse/fill,
   black/white/transparent, brush sizes, an 8×8 pattern palette, zoom/pan,
   snapshot undo, imagetable (`*-table-w-h.png`) cell grid + frame player.
@@ -32,6 +33,10 @@ through M5 are all implemented and working today**:
   midiplayer GM-lite bank and saves format-1 SMF the Playdate expects.
 - **M5** — `.fnt` metrics editor, an sfxr-style SFX designer (WAV export),
   code-editor find/replace (cmd+F), and Bayer-4×4 dithered PNG import.
+- **M6** — a **New-document** modal (create a source file, a 1-bit image or
+  imagetable, or a `.mid` song, then open it), **horizontal scroll** in the code
+  editor, and the autocomplete database regenerated for **SDK 3.1.0** (1,480
+  symbols).
 
 The unit tests (`make test`) cover the raylib-free cores (buffer, canvas, grid,
 SMF) and pass. A full `-Wall -Wextra` build is warning-clean.
@@ -119,6 +124,8 @@ palette (`CC_PAPER`, `CC_INK`, `CC_YELLOW`, …). The theme is installed once by
   (`name=`, `bundleID=`; falls back to the dir basename), detects
   `Makefile`/`source/`, and recursively scans the tree into a flat
   `CcNode[]` (dirs-first, hidden/`.pdx`/`__pycache__` skipped, depth ≤ 8).
+  `cc_project_rescan` re-runs that scan in place after a file is created,
+  without `cc_project_open`'s tab-closing reset.
 - **`tree.c`** — draws that flat node array as a fold/unfold tree with a
   scrollbar; clicking a file calls `cc_tabs_open`, clicking a dir toggles
   `expanded`. Collapsed subtrees are skipped via `subtree_end`.
@@ -147,6 +154,12 @@ palette (`CC_PAPER`, `CC_INK`, `CC_YELLOW`, …). The theme is installed once by
   the large `CcMusic`), with a `CcDocType` tag selecting which is live. Closing
   a dirty doc auto-saves. The tab bar also hosts the **Code/Map toggle** shown
   only when the active Lua file contains editable string-grid blocks.
+- **`newdoc.c`** — the **New-document** modal (toolbar *New*). Creates a source
+  file (an empty buffer), a 1-bit image / imagetable (blank transparent PNG via
+  `GenImageColor`+`ExportImage`, named `name-table-w-h.png`), or a `.mid` song
+  (`cc_song_init`+`cc_smf_write`), then `cc_project_rescan`s and opens it. While
+  it is up, `cc_newdoc_active()` gates the editors' input so a stray click can't
+  leak into the document behind the modal.
 
 The editors below are each a self-contained `cc_<kind>_open/draw/save/free`
 quartet, drawn into the tab content rectangle.
@@ -268,7 +281,8 @@ completion (frame 45), `--build` builds (frame 30), `--run` launches the
 Simulator ~30 frames after a good build, and `--shot` screenshots (via
 `LoadImageFromScreen`, which avoids the macOS HighDPI double-scale bug in
 `TakeScreenshot`) after the last step and exits. There are also
-`--paint-demo`, `--map-demo`, `--music-demo`, and `--sfx-demo` exercisers.
+`--paint-demo`, `--map-demo`, `--music-demo`, `--sfx-demo`, and `--new-demo`
+(opens the New-document modal, then creates + opens the file) exercisers.
 Screenshots land in `smoke/` (scratch, git-ignored).
 
 ## Regenerating the autocomplete database
@@ -283,10 +297,9 @@ PLAYDATE_SDK_PATH=~/Developer/PlaydateSDK tools/gen_apidb.sh
 
 ## Roadmap (backlog)
 
-From `README.md`: LSP integration, device serial console, new-image dialog,
-piano-roll velocity/note-drag editing, onion skin + cell reorder in
-imagetables, undo coalescing and unicode input in the code editor, find/replace
-horizontal scroll for long lines, PNG import onion-skin.
+From `README.md`: LSP integration, device serial console, piano-roll
+velocity/note-drag editing, onion skin + cell reorder in imagetables, undo
+coalescing and unicode input in the code editor.
 
 ### Notes for a future maintainer (from a code review pass)
 
