@@ -105,6 +105,48 @@ static bool ui_button(Rectangle r, const char *label, bool active)
     return hot && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
 
+// note clipboard, shared across music docs; ticks stored relative to the group
+static CcNote g_clip[256];
+static int g_clipN;
+
+static bool music_is_sel(const CcMusic *m, int i)
+{
+    for (int k = 0; k < m->selCount; k++) if (m->selv[k] == i) return true;
+    return false;
+}
+
+static void music_sort_sel(CcMusic *m)   // ascending, so descending deletes stay valid
+{
+    for (int a = 0; a < m->selCount; a++)
+        for (int b = a + 1; b < m->selCount; b++)
+            if (m->selv[b] < m->selv[a]) {
+                int t = m->selv[a]; m->selv[a] = m->selv[b]; m->selv[b] = t;
+            }
+}
+
+static void music_copy(const CcMusic *m, const CcMTrack *tr)
+{
+    g_clipN = 0;
+    int minTick = 1 << 30;
+    for (int k = 0; k < m->selCount; k++)
+        if (tr->notes[m->selv[k]].tick < minTick) minTick = tr->notes[m->selv[k]].tick;
+    for (int k = 0; k < m->selCount && g_clipN < 256; k++) {
+        CcNote n = tr->notes[m->selv[k]];
+        n.tick -= minTick;
+        g_clip[g_clipN++] = n;
+    }
+    cc_console_log("copied %d note%s", g_clipN, g_clipN == 1 ? "" : "s");
+}
+
+static void music_delete_sel(CcMusic *m, CcSong *sg)
+{
+    music_sort_sel(m);
+    for (int k = m->selCount - 1; k >= 0; k--) cc_song_del_note(sg, m->track, m->selv[k]);
+    m->selCount = 0;
+    m->sel = -1;
+    m->dirty = true;
+}
+
 void cc_music_draw(CcMusic *m, Rectangle r)
 {
     if (cc_newdoc_active() || cc_search_active()) return;   // a modal owns input
@@ -161,6 +203,8 @@ void cc_music_draw(CcMusic *m, Rectangle r)
     if (m->track < 0) m->track = 0;
     CcMTrack *tr = &sg->tracks[m->track];
     if (m->sel >= tr->noteCount) m->sel = -1;
+    for (int k = 0; k < m->selCount; k++)
+        if (m->selv[k] >= tr->noteCount) { m->selCount = 0; break; }
 
     // roll interactions: click empty = add + select; click a note = select;
     // drag its body = move (snap tick + pitch); drag its right edge = resize;
@@ -170,61 +214,112 @@ void cc_music_draw(CcMusic *m, Rectangle r)
     bool inRoll = CheckCollisionPointRec(mp, roll) &&
                   mpitch >= LO_PITCH && mpitch <= HI_PITCH && mtick >= 0;
 
-    if (inRoll && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+    if (m->marq) {                                    // commit rubber-band on release
+        if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
+            int t0 = m->marqTick < mtick ? m->marqTick : mtick;
+            int t1 = m->marqTick < mtick ? mtick : m->marqTick;
+            int p0 = m->marqPitch < mpitch ? m->marqPitch : mpitch;
+            int p1 = m->marqPitch < mpitch ? mpitch : m->marqPitch;
+            m->selCount = 0;
+            for (int i = 0; i < tr->noteCount && m->selCount < 32; i++) {
+                CcNote *n = &tr->notes[i];
+                if (n->pitch >= p0 && n->pitch <= p1 && n->tick + n->len > t0 && n->tick <= t1)
+                    m->selv[m->selCount++] = i;
+            }
+            m->sel = m->selCount ? m->selv[0] : -1;
+            m->marq = false;
+        }
+    } else if (inRoll && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         int hit = cc_song_note_at(sg, m->track, mtick, mpitch);
-        music_undo_push(m);
-        if (hit >= 0) {
+        if (shift && hit < 0) {                       // shift+drag empty = marquee
+            m->marq = true; m->marqTick = mtick; m->marqPitch = mpitch; m->dragMode = 0;
+        } else if (hit >= 0) {
+            music_undo_push(m);
+            if (!music_is_sel(m, hit)) { m->selv[0] = hit; m->selCount = 1; }
             m->sel = hit;
             CcNote *n = &tr->notes[hit];
-            int handle = n->len > SNAP ? SNAP : n->len / 2 + 1;   // right-edge grab zone
-            if (mtick >= n->tick + n->len - handle) {
-                m->dragMode = 2;                                  // resize
+            int handle = n->len > SNAP ? SNAP : n->len / 2 + 1;
+            if (m->selCount <= 1 && mtick >= n->tick + n->len - handle) {
+                m->dragMode = 2;                      // resize a single note
             } else {
-                m->dragMode = 1;                                  // move
+                m->dragMode = 1;                      // move (whole selection if >1)
                 m->dragTickOff = mtick - n->tick;
             }
+            m->dirty = true;
         } else {
+            music_undo_push(m);
             int snapped = (mtick / SNAP) * SNAP;
             if (cc_song_add_note(sg, m->track, snapped, durTicks[m->durSel], mpitch, 100)) {
                 m->sel = tr->noteCount - 1;
+                m->selv[0] = m->sel; m->selCount = 1;
                 cc_synth_preview(tr->patch, mpitch);
             }
             m->dragMode = 0;
+            m->dirty = true;
         }
-        m->dirty = true;
     }
     if (m->dragMode && IsMouseButtonDown(MOUSE_BUTTON_LEFT) &&
         m->sel >= 0 && m->sel < tr->noteCount) {
-        CcNote *n = &tr->notes[m->sel];
-        if (m->dragMode == 1) {                       // move: snap tick, repitch
+        CcNote *anchor = &tr->notes[m->sel];
+        if (m->dragMode == 1) {                       // move (group-aware)
             int nt = ((mtick - m->dragTickOff) / SNAP) * SNAP;
-            n->tick = nt < 0 ? 0 : nt;
-            if (mpitch >= LO_PITCH && mpitch <= HI_PITCH && mpitch != n->pitch) {
-                n->pitch = mpitch;
-                cc_synth_preview(tr->patch, mpitch);
+            if (nt < 0) nt = 0;
+            int dt = nt - anchor->tick;
+            int dp = (mpitch >= LO_PITCH && mpitch <= HI_PITCH) ? mpitch - anchor->pitch : 0;
+            if (dt || dp) {
+                if (m->selCount > 1) {
+                    for (int k = 0; k < m->selCount; k++) {
+                        CcNote *nn = &tr->notes[m->selv[k]];
+                        int t = nn->tick + dt; nn->tick = t < 0 ? 0 : t;
+                        int pp = nn->pitch + dp;
+                        if (pp >= LO_PITCH && pp <= HI_PITCH) nn->pitch = pp;
+                    }
+                } else {
+                    anchor->tick = nt;
+                    if (dp) anchor->pitch = mpitch;
+                }
+                if (dp) cc_synth_preview(tr->patch, anchor->pitch);
+                m->dirty = true;
             }
         } else {                                      // resize: snap length, >= 1/16
-            int len = ((mtick - n->tick) / SNAP + 1) * SNAP;
-            n->len = len < SNAP ? SNAP : len;
+            int len = ((mtick - anchor->tick) / SNAP + 1) * SNAP;
+            anchor->len = len < SNAP ? SNAP : len;
+            m->dirty = true;
         }
-        m->dirty = true;
     }
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) m->dragMode = 0;
 
-    if (m->sel >= 0 && m->sel < tr->noteCount) {
-        CcNote *n = &tr->notes[m->sel];
-        if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_DOWN)) {
-            music_undo_push(m);
-            int v = n->vel + (IsKeyPressed(KEY_UP) ? 8 : -8);
-            n->vel = v < 1 ? 1 : (v > 127 ? 127 : v);
-            m->dirty = true;
+    // clipboard + selection-wide edits
+    if (super && IsKeyPressed(KEY_C) && m->selCount > 0) music_copy(m, tr);
+    if (super && IsKeyPressed(KEY_X) && m->selCount > 0) {
+        music_copy(m, tr); music_undo_push(m); music_delete_sel(m, sg);
+    }
+    if (super && IsKeyPressed(KEY_V) && g_clipN > 0) {
+        music_undo_push(m);
+        int base = inRoll ? (mtick / SNAP) * SNAP : 0;
+        m->selCount = 0;
+        for (int k = 0; k < g_clipN; k++) {
+            int idx = tr->noteCount;
+            if (cc_song_add_note(sg, m->track, base + g_clip[k].tick, g_clip[k].len,
+                                 g_clip[k].pitch, g_clip[k].vel) && m->selCount < 32)
+                m->selv[m->selCount++] = idx;
         }
-        if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressed(KEY_DELETE)) {
-            music_undo_push(m);
-            cc_song_del_note(sg, m->track, m->sel);
-            m->sel = -1;
-            m->dirty = true;
+        m->sel = m->selCount ? m->selv[0] : -1;
+        m->dirty = true;
+        cc_console_log("pasted %d note%s", m->selCount, m->selCount == 1 ? "" : "s");
+    }
+    if (m->selCount > 0 && (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_DOWN))) {
+        music_undo_push(m);
+        int d = IsKeyPressed(KEY_UP) ? 8 : -8;
+        for (int k = 0; k < m->selCount; k++) {
+            CcNote *n = &tr->notes[m->selv[k]];
+            int v = n->vel + d; n->vel = v < 1 ? 1 : (v > 127 ? 127 : v);
         }
+        m->dirty = true;
+    }
+    if (m->selCount > 0 && (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressed(KEY_DELETE))) {
+        music_undo_push(m);
+        music_delete_sel(m, sg);
     }
 
     // --- piano roll ---
@@ -264,7 +359,7 @@ void cc_music_draw(CcMusic *m, Rectangle r)
                 float nw = fmaxf(pw - 1, 2);
                 DrawRectangle((int)px, (int)py + 1 + (ROW_H - 2 - vh), (int)nw, vh, CC_INK);
                 DrawRectangle((int)px + 1, (int)py + 2, 3, ROW_H - 4, CC_YELLOW);
-                if (i == m->sel)
+                if (music_is_sel(m, i))
                     DrawRectangleLinesEx((Rectangle){ px, py + 1, nw, ROW_H - 2 }, 2, CC_YELLOW);
             } else {
                 DrawRectangleLines((int)px, (int)py + 1, (int)fmaxf(pw - 1, 2), ROW_H - 2,
@@ -279,13 +374,22 @@ void cc_music_draw(CcMusic *m, Rectangle r)
         if (px >= roll.x && px <= roll.x + roll.width)
             DrawRectangle((int)px, (int)roll.y, 2, (int)roll.height, CC_YELLOW);
     }
-    // hover cell
-    if (inRoll) {
+    // hover cell (hidden while rubber-banding)
+    if (inRoll && !m->marq) {
         int snapped = (mtick / SNAP) * SNAP;
         DrawRectangleLinesEx((Rectangle){
             roll.x + snapped * m->pxPerTick - m->scrollX,
             roll.y + (HI_PITCH - mpitch) * ROW_H - m->scrollY,
             durTicks[m->durSel] * m->pxPerTick, ROW_H }, 1, CC_YELLOW);
+    }
+    // marquee rubber-band
+    if (m->marq) {
+        float ax = roll.x + m->marqTick * m->pxPerTick - m->scrollX;
+        float ay = roll.y + (HI_PITCH - m->marqPitch) * ROW_H - m->scrollY;
+        Rectangle mr = { fminf(ax, mp.x), fminf(ay, mp.y),
+                         fabsf(mp.x - ax), fabsf(mp.y - ay) };
+        DrawRectangleRec(mr, (Color){ 0xFF, 0xC5, 0x00, 40 });
+        DrawRectangleLinesEx(mr, 1, CC_YELLOW);
     }
     EndScissorMode();
 
@@ -334,6 +438,7 @@ void cc_music_draw(CcMusic *m, Rectangle r)
             IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             m->track = t;
             m->sel = -1;
+            m->selCount = 0;
         }
         ty += 58;
     }
@@ -344,6 +449,7 @@ void cc_music_draw(CcMusic *m, Rectangle r)
         sg->tracks[sg->trackCount].patch = sg->trackCount % SMF_PATCHES;
         m->track = sg->trackCount++;
         m->sel = -1;
+        m->selCount = 0;
         m->dirty = true;
     }
     if (sg->trackCount > 1 &&
@@ -354,6 +460,7 @@ void cc_music_draw(CcMusic *m, Rectangle r)
         sg->trackCount--;
         if (m->track >= sg->trackCount) m->track = sg->trackCount - 1;
         m->sel = -1;
+        m->selCount = 0;
         m->dirty = true;
     }
 
@@ -391,7 +498,7 @@ void cc_music_draw(CcMusic *m, Rectangle r)
                    (Vector2){ bx + 2, bar.y + 13 }, 15, 0, CC_INK);
         bx += 72;
     }
-    DrawTextEx(app.font, "drag=move/resize  up/dn=vel  del  space=play",
+    DrawTextEx(app.font, "shift-drag select  cmd C/X/V  up/dn vel  del  space play",
                (Vector2){ bx + 6, bar.y + 13 }, 13, 0, CC_INK_SOFT);
 }
 

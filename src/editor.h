@@ -104,10 +104,14 @@ typedef struct {
     bool dirty;
     int track;              // selected track
     int durSel;             // index into the note-length row
-    int sel;                // selected note index in the active track, -1 = none
+    int sel;                // anchor note index in the active track, -1 = none
     int dragMode;           // 0 none, 1 move, 2 resize
     int dragTickOff;        // tick offset from note start when a move-drag grabbed
     bool loop;              // loop playback at song end
+    int selv[32];           // multi-selection: note indices in the active track
+    int selCount;
+    bool marq;              // rubber-band selection in progress (shift+drag)
+    int marqTick, marqPitch;
     float pxPerTick;
     float scrollX, scrollY;
     CcSong *undos[CC_MUSIC_UNDO]; int undoCount;

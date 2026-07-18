@@ -217,6 +217,36 @@ static void swap_frames(CcPaint *p, int a, int b)
         }
 }
 
+// imagetable frame clipboard (one cell's pixels), shared across paint docs
+static unsigned char *g_frameClip = NULL;
+static int g_fcW, g_fcH;
+
+static void frame_copy(CcPaint *p)
+{
+    if (p->cellW <= 0) return;
+    int cols = p->cv.w / p->cellW, f = p->animFrame;
+    int x0 = (f % cols) * p->cellW, y0 = (f / cols) * p->cellH;
+    free(g_frameClip);
+    g_frameClip = malloc((size_t)p->cellW * p->cellH);
+    for (int y = 0; y < p->cellH; y++)
+        memcpy(g_frameClip + y * p->cellW, p->cv.px + (y0 + y) * p->cv.w + x0, (size_t)p->cellW);
+    g_fcW = p->cellW; g_fcH = p->cellH;
+    cc_console_log("copied frame %d", f + 1);
+}
+
+static void frame_paste(CcPaint *p)
+{
+    if (p->cellW <= 0 || !g_frameClip || g_fcW != p->cellW || g_fcH != p->cellH) return;
+    int cols = p->cv.w / p->cellW, f = p->animFrame;
+    int x0 = (f % cols) * p->cellW, y0 = (f / cols) * p->cellH;
+    undo_push(p);
+    for (int y = 0; y < p->cellH; y++)
+        memcpy(p->cv.px + (y0 + y) * p->cv.w + x0, g_frameClip + y * p->cellW, (size_t)p->cellW);
+    p->version++;
+    p->dirty = true;
+    cc_console_log("pasted into frame %d", f + 1);
+}
+
 // --- UI helpers ------------------------------------------------------------------
 
 static bool tool_button(Rectangle r, int icon, bool active, const char *fallback)
@@ -271,6 +301,8 @@ void cc_paint_draw(CcPaint *p, Rectangle r)
         if (cc_paint_save(p)) cc_console_log("saved %s", p->path);
         else cc_console_log("save FAILED: %s", p->path);
     }
+    if (super && IsKeyPressed(KEY_C) && p->cellW > 0) frame_copy(p);
+    if (super && IsKeyPressed(KEY_V) && p->cellW > 0) frame_paste(p);
 
     Vector2 m = GetMousePosition();
     float z = p->zoom;
@@ -547,6 +579,9 @@ void cc_paint_draw(CcPaint *p, Rectangle r)
         }
         if (tool_button((Rectangle){ side.x + 128, sy, 50, 26 }, -1, p->onion, "onion"))
             p->onion = !p->onion;
+        sy += 34;
+        if (tool_button((Rectangle){ side.x + 12, sy, 60, 26 }, -1, false, "copy")) frame_copy(p);
+        if (tool_button((Rectangle){ side.x + 78, sy, 66, 26 }, -1, false, "paste")) frame_paste(p);
     } else {
         DrawTextEx(app.font, "preview", (Vector2){ side.x + 12, sy }, 16, 0, CC_INK);
         sy += 24;
