@@ -80,6 +80,10 @@ static void toolbar_draw(Rectangle r)
         cc_stop_simulator();
     x += 112;
 
+    if (GuiButton((Rectangle){ x, y, 110, h }, GuiIconText(ICON_FILE_EXPORT, "Device")))
+        cc_device_deploy();
+    x += 122;
+
     if (GuiButton((Rectangle){ x, y, 90, h }, GuiIconText(ICON_WAVE, "SFX")))
         cc_tabs_open_sfx();
     x += 102;

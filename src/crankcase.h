@@ -95,5 +95,6 @@ void cc_build_start(void);
 // run.c
 void cc_run_simulator(void);
 void cc_stop_simulator(void);
+void cc_device_deploy(void);        // mount a connected Playdate's data disk + copy the pdx
 void cc_open_dialog_start(void);
 bool cc_open_dialog_poll(char *out, size_t cap);

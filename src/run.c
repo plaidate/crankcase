@@ -127,3 +127,76 @@ bool cc_open_dialog_poll(char *out, size_t cap)
     pthread_mutex_unlock(&dlgMx);
     return got;
 }
+
+// --- device: mount a connected Playdate's data disk and copy the pdx over ------
+
+// find the Playdate serial port (/dev/cu.usbmodemPDU*); false if none present
+static bool find_device_port(char *out, size_t cap)
+{
+    DIR *d = opendir("/dev");
+    if (!d) return false;
+    char found[CC_PATH_MAX] = "";
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        if (strncmp(de->d_name, "cu.usbmodemPDU", 14) == 0) {
+            snprintf(found, sizeof found, "/dev/%s", de->d_name);
+            break;
+        }
+    }
+    closedir(d);
+    if (!found[0]) return false;
+    strncpy(out, found, cap - 1);
+    out[cap - 1] = '\0';
+    return true;
+}
+
+// worker: pdutil datadisk -> wait for the mount -> copy the pdx into Games/.
+// The user ejects the PLAYDATE disk to leave data mode and launch the game
+// (auto-eject + run is deliberately not automated: it is fragile and untested).
+static void *deploy_main(void *arg)
+{
+    char *pdx = arg;    // heap-duped absolute path, freed here
+    char port[CC_PATH_MAX];
+    if (!find_device_port(port, sizeof port)) {
+        cc_console_log("no Playdate found — connect it via USB and unlock it,");
+        cc_console_log("  then press Device again (looking for /dev/cu.usbmodemPDU*)");
+        free(pdx);
+        return NULL;
+    }
+    cc_console_log("Playdate on %s", port);
+    char cmd[CC_PATH_MAX * 4];
+    snprintf(cmd, sizeof cmd,
+        "\"%s/bin/pdutil\" \"%s\" datadisk 2>&1 && "
+        "for i in $(seq 1 20); do [ -d /Volumes/PLAYDATE/Games ] && break; sleep 0.5; done && "
+        "cp \"%s\" /Volumes/PLAYDATE/Games/ 2>&1 && "
+        "echo 'copied to device — eject the PLAYDATE disk to launch it'",
+        app.sdkPath, port, pdx);
+    cc_console_log("$ %s", cmd);
+    FILE *pipe = popen(cmd, "r");
+    if (pipe) {
+        char line[CC_CON_COLS];
+        while (fgets(line, sizeof line, pipe)) cc_console_log("%s", line);
+        if (pclose(pipe) != 0) cc_console_log("device deploy did not complete cleanly");
+    } else {
+        cc_console_log("device deploy FAILED: cannot spawn shell");
+    }
+    free(pdx);
+    return NULL;
+}
+
+void cc_device_deploy(void)
+{
+    if (!app.project.open) { cc_console_log("no project open"); return; }
+    char pdx[CC_PATH_MAX];
+    if (!find_pdx(pdx, sizeof pdx)) {
+        cc_console_log("no .pdx found in project root — build first");
+        return;
+    }
+    char abspdx[PATH_MAX];
+    if (!realpath(pdx, abspdx)) strncpy(abspdx, pdx, sizeof abspdx - 1);
+    char *dup = strdup(abspdx);
+    if (!dup) return;
+    pthread_t th;
+    pthread_create(&th, NULL, deploy_main, dup);
+    pthread_detach(th);
+}

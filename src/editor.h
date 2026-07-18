@@ -170,9 +170,23 @@ void cc_sfx_free(CcSfx *s);
 void cc_sfx_draw(CcSfx *s, Rectangle r);
 void cc_sfx_play(CcSfx *s);
 
+// pdxedit.c — pdxinfo metadata form + launcher-asset helper
+typedef struct {
+    char path[1024];
+    char name[128], author[128], desc[256], bundleId[128], version[32], imagePath[64];
+    int  buildNumber;
+    bool dirty;
+    int  focus;             // index of the field being edited, -1 = none
+} CcPdx;
+
+bool cc_pdx_open(CcPdx *px, const char *path);
+void cc_pdx_free(CcPdx *px);
+bool cc_pdx_save(CcPdx *px);
+void cc_pdx_draw(CcPdx *px, Rectangle r);
+
 // tabs.c
 typedef enum { CC_DOC_NONE, CC_DOC_EDIT, CC_DOC_IMAGE, CC_DOC_PAINT,
-               CC_DOC_MUSIC, CC_DOC_FONT, CC_DOC_SFX } CcDocType;
+               CC_DOC_MUSIC, CC_DOC_FONT, CC_DOC_SFX, CC_DOC_PDXINFO } CcDocType;
 typedef struct {
     CcDocType type;
     char path[1024];
@@ -181,6 +195,7 @@ typedef struct {
     CcMusic *mu;            // heap: CcSong is large and few docs are music
     CcFont fn;
     CcSfx sx;
+    CcPdx px;
     Texture2D tex;
     CcTmap tm;
     bool mapMode;

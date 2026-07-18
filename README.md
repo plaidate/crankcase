@@ -100,6 +100,19 @@ Not yet: multi-note selection, copy/paste.
   with a neighbour (`move <`/`>`), and toggle **onion skin** to ghost the
   previous and next frames behind the one you're viewing.
 
+**M8** (current): shipping —
+- **pdxinfo editor**: opening a `pdxinfo` file gives a labelled form (name,
+  author, description, bundleID, version, buildNumber, imagePath) instead of raw
+  text — with a reminder that **buildNumber must climb** for a sideload to
+  update in place.
+- **Launcher assets**: that form lists `card.png` (350×155), `icon.png` (32×32),
+  and `launchImage.png` (400×240) with present/missing status and stamps
+  correctly-sized blank PNGs into `source/launcher/` (setting
+  `imagePath=launcher`), so the launcher card is never silently dropped.
+- **Device**: the toolbar **Device** button finds a connected Playdate
+  (`/dev/cu.usbmodemPDU*`), mounts its data disk, and copies the built `.pdx`
+  into `Games/` (eject the disk to launch it). No device → a clear prompt.
+
 Run `make test` for the headless buffer + canvas + grid + SMF unit tests.
 
 ## Build
@@ -127,7 +140,8 @@ exits.
 
 ## Roadmap (backlog)
 
-LSP integration · device serial console · undo coalescing and unicode input in
-the code editor · multi-select and copy/paste in the roll and imagetables.
+LSP integration · interactive device serial console · undo coalescing and
+unicode input in the code editor · multi-select and copy/paste in the roll and
+imagetables.
 
 ![Crankcase — code editor open on a Playdate Lua project](screenshot.png)

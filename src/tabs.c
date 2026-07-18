@@ -44,6 +44,10 @@ static void doc_close(int i)
         cc_fnt_free(&docs[i].fn);
     } else if (docs[i].type == CC_DOC_SFX) {
         cc_sfx_free(&docs[i].sx);
+    } else if (docs[i].type == CC_DOC_PDXINFO) {
+        if (docs[i].px.dirty && cc_pdx_save(&docs[i].px))
+            cc_console_log("saved %s", docs[i].path);
+        cc_pdx_free(&docs[i].px);
     } else if (docs[i].type == CC_DOC_MUSIC) {
         if (docs[i].mu->dirty) {
             if (cc_music_save(docs[i].mu))
@@ -81,6 +85,9 @@ void cc_tabs_save_all(void)
         } else if (docs[i].type == CC_DOC_FONT && docs[i].fn.dirty) {
             had = true;
             ok = cc_fnt_save(&docs[i].fn);
+        } else if (docs[i].type == CC_DOC_PDXINFO && docs[i].px.dirty) {
+            had = true;
+            ok = cc_pdx_save(&docs[i].px);
         }
         if (had) cc_console_log(ok ? "saved %s" : "save FAILED: %s", docs[i].path);
     }
@@ -111,7 +118,12 @@ void cc_tabs_open(const char *path)
     strncpy(d->path, path, sizeof d->path - 1);
 
     const char *dot = strrchr(path, '.');
-    if (dot && strcasecmp(dot, ".fnt") == 0) {
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    if (strcmp(base, "pdxinfo") == 0) {
+        cc_pdx_open(&d->px, path);
+        d->type = CC_DOC_PDXINFO;
+    } else if (dot && strcasecmp(dot, ".fnt") == 0) {
         if (!cc_fnt_open(&d->fn, path)) {
             cc_console_log("cannot load font: %s", path);
             return;
@@ -182,7 +194,8 @@ void cc_tabs_draw(Rectangle r)
         bool dirty = (docs[i].type == CC_DOC_EDIT && docs[i].ed.buf.dirty) ||
                      (docs[i].type == CC_DOC_PAINT && docs[i].pn.dirty) ||
                      (docs[i].type == CC_DOC_MUSIC && docs[i].mu->dirty) ||
-                     (docs[i].type == CC_DOC_FONT && docs[i].fn.dirty);
+                     (docs[i].type == CC_DOC_FONT && docs[i].fn.dirty) ||
+                     (docs[i].type == CC_DOC_PDXINFO && docs[i].px.dirty);
         const char *label = dirty ? TextFormat("%s *", name) : name;
         float tw = MeasureTextEx(app.font, label, 16, 0).x + 40;
         Rectangle tab = { x, bar.y + 4, tw, TAB_H - 6 };
@@ -242,5 +255,6 @@ void cc_tabs_draw(Rectangle r)
     else if (d->type == CC_DOC_MUSIC) cc_music_draw(d->mu, content);
     else if (d->type == CC_DOC_FONT) cc_fnt_draw(&d->fn, content);
     else if (d->type == CC_DOC_SFX) cc_sfx_draw(&d->sx, content);
+    else if (d->type == CC_DOC_PDXINFO) cc_pdx_draw(&d->px, content);
     else image_draw(d, content);
 }

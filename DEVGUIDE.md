@@ -40,6 +40,9 @@ through M7 are all implemented and working today**:
 - **M7** — deeper editors: piano-roll note **select / drag-move / edge-resize**,
   per-note **velocity** (Up/Down, drawn as bar height), and **loop** playback;
   imagetable **frame reorder** + **onion skin**.
+- **M8** — shipping: a **pdxinfo** form editor + **launcher-asset** helper
+  (stamps card/icon/launchImage), and a **Device** button that mounts a
+  connected Playdate's data disk and copies the `.pdx` into `Games/`.
 
 The unit tests (`make test`) cover the raylib-free cores (buffer, canvas, grid,
 SMF) and pass. A full `-Wall -Wextra` build is warning-clean.
@@ -142,7 +145,9 @@ palette (`CC_PAPER`, `CC_INK`, `CC_YELLOW`, …). The theme is installed once by
   AppleScript with a `pkill -f` fallback (the 16-char proc-name truncation
   means `pkill -x` never matches "Playdate Simulator"). Also hosts the native
   folder picker: `osascript` on a worker thread, result handed back through a
-  mutex + `cc_open_dialog_poll`.
+  mutex + `cc_open_dialog_poll`. `cc_device_deploy` finds a connected Playdate
+  serial port (`/dev/cu.usbmodemPDU*`), mounts its data disk via `pdutil`, and
+  copies the newest `.pdx` into `Games/` on a worker thread (eject to launch).
 - **`console.c`** — thread-safe ring-buffer log pane (ink background, paper
   text, error/FAILED lines in yellow), follow-tail with wheel-to-scroll-back.
 - **`style_playdate.c`** — the raygui theme (paper/ink/yellow).
@@ -163,6 +168,10 @@ palette (`CC_PAPER`, `CC_INK`, `CC_YELLOW`, …). The theme is installed once by
   (`cc_song_init`+`cc_smf_write`), then `cc_project_rescan`s and opens it. While
   it is up, `cc_newdoc_active()` gates the editors' input so a stray click can't
   leak into the document behind the modal.
+- **`pdxedit.c`** — the pdxinfo form editor (opened for any file named
+  `pdxinfo`): a labelled form over the key=value metadata, plus a launcher
+  section that reports which of card/icon/launchImage exist and stamps
+  correctly-sized blank PNGs into `source/launcher/` (setting `imagePath`).
 
 The editors below are each a self-contained `cc_<kind>_open/draw/save/free`
 quartet, drawn into the tab content rectangle.
@@ -305,9 +314,9 @@ PLAYDATE_SDK_PATH=~/Developer/PlaydateSDK tools/gen_apidb.sh
 
 ## Roadmap (backlog)
 
-From `README.md`: LSP integration, device serial console, undo coalescing and
-unicode input in the code editor, multi-select and copy/paste in the roll and
-imagetables.
+From `README.md`: LSP integration, interactive device serial console, undo
+coalescing and unicode input in the code editor, multi-select and copy/paste in
+the roll and imagetables.
 
 ### Notes for a future maintainer (from a code review pass)
 
