@@ -147,6 +147,25 @@ int main(void)
     cc_buf_undo(&b);
     CHECK_TEXT(&b, "ab");                      // only the post-move "c" is removed
 
+    // UTF-8: the cursor moves and deletes by whole codepoints, not bytes
+    cc_buf_free(&b);
+    cc_buf_init(&b);
+    cc_buf_insert(&b, "a\xC3\xA9" "b");        // a e-acute b  (e-acute = 2 bytes)
+    CHECK(b.lines[0].len == 4);
+    cc_buf_doc_start(&b, false);
+    cc_buf_move(&b, 1, 0, false);              // over 'a'
+    CHECK(b.cx == 1);
+    cc_buf_move(&b, 1, 0, false);              // over the 2-byte codepoint
+    CHECK(b.cx == 3);
+    cc_buf_move(&b, -1, 0, false);
+    CHECK(b.cx == 1);
+    cc_buf_doc_end(&b, false);
+    cc_buf_backspace(&b);                      // deletes 'b'
+    CHECK_TEXT(&b, "a\xC3\xA9");
+    cc_buf_backspace(&b);                      // deletes the whole 2-byte codepoint
+    CHECK_TEXT(&b, "a");
+    CHECK(b.cx == 1);
+
     // save / load roundtrip
     cc_buf_free(&b);
     cc_buf_init(&b);

@@ -154,10 +154,25 @@ int main(int argc, char **argv)
         "/System/Library/Fonts/Monaco.ttf",
         "/System/Library/Fonts/Supplemental/Courier New.ttf",
     };
+    // Build an extended glyph atlas so typed Unicode renders (a NULL/0 codepoint
+    // list would bake ASCII only, showing every accent/dash/symbol as a box).
+    // Ranges: ASCII, Latin-1 Supplement + Latin Extended-A/B (accents, x, 1/2,
+    // deg), Greek (pi etc), General Punctuation (dashes/quotes), and a handful of
+    // common math/UI symbols. Glyphs the font itself lacks still fall back.
+    static int cps[1024];
+    int nc = 0;
+    for (int c = 0x20;   c <= 0x7E;  c++) cps[nc++] = c;
+    for (int c = 0xA0;   c <= 0x24F; c++) cps[nc++] = c;
+    for (int c = 0x370;  c <= 0x3FF; c++) cps[nc++] = c;
+    for (int c = 0x2010; c <= 0x2027; c++) cps[nc++] = c;
+    int extra[] = { 0x2190, 0x2191, 0x2192, 0x2193, 0x2212, 0x2248, 0x2260,
+                    0x2264, 0x2265, 0x2713, 0x2717, 0x2605, 0x2022, 0x2026 };
+    for (size_t k = 0; k < sizeof extra / sizeof *extra; k++) cps[nc++] = extra[k];
+
     app.font = GetFontDefault();
     for (size_t i = 0; i < sizeof fontCandidates / sizeof *fontCandidates; i++) {
         if (!FileExists(fontCandidates[i])) continue;
-        Font f = LoadFontEx(fontCandidates[i], 36, NULL, 0);
+        Font f = LoadFontEx(fontCandidates[i], 36, cps, nc);
         if ((f.texture.id != 0) && (f.texture.id != GetFontDefault().texture.id)) {
             SetTextureFilter(f.texture, TEXTURE_FILTER_BILINEAR);
             app.font = f;

@@ -6,6 +6,17 @@
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+// UTF-8: byte length of the sequence a lead byte starts, and continuation test
+static int utf8_len(unsigned char c)
+{
+    if (c < 0x80) return 1;
+    if ((c >> 5) == 0x6) return 2;
+    if ((c >> 4) == 0xE) return 3;
+    if ((c >> 3) == 0x1E) return 4;
+    return 1;
+}
+static bool utf8_cont(unsigned char c) { return (c & 0xC0) == 0x80; }
+
 static void line_reserve(CcLine *l, int cap)
 {
     if (l->cap >= cap) return;
@@ -338,8 +349,10 @@ void cc_buf_backspace(CcBuffer *b)
     if (cc_buf_has_sel(b)) { cc_buf_delete_sel(b); return; }
     if (b->cx == 0 && b->cy == 0) return;
     int y0, x0;
-    if (b->cx > 0) { y0 = b->cy; x0 = b->cx - 1; }
-    else { y0 = b->cy - 1; x0 = b->lines[y0].len; }
+    if (b->cx > 0) {
+        y0 = b->cy; x0 = b->cx - 1;
+        while (x0 > 0 && utf8_cont((unsigned char)b->lines[y0].s[x0])) x0--;   // whole codepoint
+    } else { y0 = b->cy - 1; x0 = b->lines[y0].len; }
     char *text = range_text(b, y0, x0, b->cy, b->cx);
     push_edit(b, 1, y0, x0, text, false);
     raw_delete(b, y0, x0, b->cy, b->cx);
@@ -353,7 +366,7 @@ void cc_buf_delete_key(CcBuffer *b)
     if (cc_buf_has_sel(b)) { cc_buf_delete_sel(b); return; }
     CcLine *l = &b->lines[b->cy];
     int y1, x1;
-    if (b->cx < l->len) { y1 = b->cy; x1 = b->cx + 1; }
+    if (b->cx < l->len) { y1 = b->cy; x1 = b->cx + utf8_len((unsigned char)l->s[b->cx]); }
     else if (b->cy + 1 < b->lineCount) { y1 = b->cy + 1; x1 = 0; }
     else return;
     char *text = range_text(b, b->cy, b->cx, y1, x1);
@@ -391,13 +404,22 @@ void cc_buf_move(CcBuffer *b, int dx, int dy, bool sel)
             if (dx < 0) { b->cy = y0; b->cx = x0; }
             else { b->cy = y1; b->cx = x1; }
         } else {
-            b->cx += dx;
-            if (b->cx < 0) {
-                if (b->cy > 0) { b->cy--; b->cx = b->lines[b->cy].len; }
-                else b->cx = 0;
-            } else if (b->cx > b->lines[b->cy].len) {
-                if (b->cy + 1 < b->lineCount) { b->cy++; b->cx = 0; }
-                else b->cx = b->lines[b->cy].len;
+            // step by whole UTF-8 codepoints, wrapping across lines at the ends
+            CcLine *l = &b->lines[b->cy];
+            if (dx > 0) {
+                if (b->cx >= l->len) {
+                    if (b->cy + 1 < b->lineCount) { b->cy++; b->cx = 0; }
+                } else {
+                    b->cx += utf8_len((unsigned char)l->s[b->cx]);
+                    if (b->cx > l->len) b->cx = l->len;
+                }
+            } else {
+                if (b->cx == 0) {
+                    if (b->cy > 0) { b->cy--; b->cx = b->lines[b->cy].len; }
+                } else {
+                    b->cx--;
+                    while (b->cx > 0 && utf8_cont((unsigned char)l->s[b->cx])) b->cx--;
+                }
             }
         }
         b->wantCol = b->cx;

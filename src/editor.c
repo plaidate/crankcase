@@ -24,37 +24,56 @@ static float ed_charw(void)
     return w;
 }
 
+// byte length of the UTF-8 sequence a lead byte begins (visual columns count
+// one per codepoint; storage stays raw bytes, drawn by DrawTextEx directly)
+static int ed_utf8_len(unsigned char c)
+{
+    if (c < 0x80) return 1;
+    if ((c >> 5) == 0x6) return 2;
+    if ((c >> 4) == 0xE) return 3;
+    if ((c >> 3) == 0x1E) return 4;
+    return 1;
+}
+
 // --- byte col <-> visual col (tab expansion) --------------------------------
 
 static int vis_col(const CcLine *l, int x)
 {
-    int v = 0;
-    for (int i = 0; i < x && i < l->len; i++)
-        v = (l->s[i] == '\t') ? (v / ED_TABW + 1) * ED_TABW : v + 1;
+    int v = 0, i = 0;
+    while (i < x && i < l->len) {
+        if (l->s[i] == '\t') { v = (v / ED_TABW + 1) * ED_TABW; i++; }
+        else { v++; i += ed_utf8_len((unsigned char)l->s[i]); }
+    }
     return v;
 }
 
 static int col_from_vis(const CcLine *l, int vx)
 {
-    int v = 0;
-    for (int i = 0; i < l->len; i++) {
+    int v = 0, i = 0;
+    while (i < l->len) {
+        int step = (l->s[i] == '\t') ? 1 : ed_utf8_len((unsigned char)l->s[i]);
         int nv = (l->s[i] == '\t') ? (v / ED_TABW + 1) * ED_TABW : v + 1;
-        if (nv > vx) return (vx - v <= nv - vx) ? i : i + 1;
+        if (nv > vx) return (vx - v <= nv - vx) ? i : i + step;
         v = nv;
+        i += step;
     }
     return l->len;
 }
 
-// expand a byte range of the line into buf with tabs as spaces; returns length
+// expand a byte range of the line into buf with tabs as spaces; multibyte
+// codepoints are copied through verbatim (DrawTextEx renders UTF-8); returns length
 static int expand_range(const CcLine *l, int x0, int x1, char *buf, int cap)
 {
     int v = vis_col(l, x0), o = 0;
-    for (int i = x0; i < x1 && i < l->len && o + ED_TABW < cap; i++) {
+    int i = x0;
+    while (i < x1 && i < l->len && o + ED_TABW + 4 < cap) {
         if (l->s[i] == '\t') {
             int nv = (v / ED_TABW + 1) * ED_TABW;
             while (v < nv) { buf[o++] = ' '; v++; }
+            i++;
         } else {
-            buf[o++] = l->s[i];
+            int n = ed_utf8_len((unsigned char)l->s[i]);
+            for (int k = 0; k < n && i < l->len; k++) buf[o++] = l->s[i++];
             v++;
         }
     }
@@ -254,10 +273,16 @@ static void handle_input(CcEditor *e, Rectangle r)
     if (!super && !e->findOpen) {
         int ch;
         while ((ch = GetCharPressed()) != 0) {
-            if (ch >= 32 && ch < 127) {
-                char s[2] = { (char)ch, 0 };
-                cc_buf_insert(b, s);
-                edited = true;
+            if (ch >= 32 && ch != 127) {          // any Unicode codepoint, not DEL
+                int n = 0;
+                const char *u = CodepointToUTF8(ch, &n);
+                char s[8];
+                if (n > 0 && n < (int)sizeof s) {
+                    memcpy(s, u, (size_t)n);
+                    s[n] = '\0';
+                    cc_buf_insert(b, s);
+                    edited = true;
+                }
             }
         }
     }

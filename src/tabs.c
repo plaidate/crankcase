@@ -5,12 +5,24 @@
 #include <string.h>
 #include <strings.h>
 
-#define CC_MAX_DOCS 16
 #define TAB_H 34
 
-static CcDoc docs[CC_MAX_DOCS];
-static int docCount = 0;
+// open documents live in a grown-on-demand array (no fixed tab cap). Nothing
+// holds a pointer into it across a grow: cc_tabs_active() is fetched fresh each
+// frame, editors are handed &docs[i].* within a single frame, and CcMusic is
+// heap-allocated — so a realloc that moves the array is safe.
+static CcDoc *docs = NULL;
+static int docCount = 0, docCap = 0;
 static int active = -1;
+
+static void ensure_docs(int need)
+{
+    if (docCap >= need) return;
+    int c = docCap ? docCap * 2 : 16;
+    while (c < need) c *= 2;
+    docs = realloc(docs, (size_t)c * sizeof(CcDoc));
+    docCap = c;
+}
 
 CcDoc *cc_tabs_active(void) { return active >= 0 ? &docs[active] : NULL; }
 
@@ -97,7 +109,7 @@ void cc_tabs_open_sfx(void)
 {
     for (int i = 0; i < docCount; i++)
         if (docs[i].type == CC_DOC_SFX) { active = i; return; }
-    if (docCount == CC_MAX_DOCS) doc_close(0);
+    ensure_docs(docCount + 1);
     CcDoc *d = &docs[docCount];
     memset(d, 0, sizeof *d);
     strncpy(d->path, "SFX designer", sizeof d->path - 1);
@@ -111,7 +123,7 @@ void cc_tabs_open(const char *path)
     for (int i = 0; i < docCount; i++) {
         if (strcmp(docs[i].path, path) == 0) { active = i; return; }
     }
-    if (docCount == CC_MAX_DOCS) doc_close(0);
+    ensure_docs(docCount + 1);
 
     CcDoc *d = &docs[docCount];
     memset(d, 0, sizeof *d);
