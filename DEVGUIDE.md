@@ -14,9 +14,9 @@ This is a **tool**, not a Playdate app — it produces no `.pdx` and has no
 
 ## Status (honest state of the tree)
 
-The top-level `README.md` tracks milestones M0–M7, and — despite the "M0"
+The top-level `README.md` tracks milestones M0–M10, and — despite the "M0"
 markers still scattered in a few source comments and the startup log — **M0
-through M7 are all implemented and working today**:
+through M10 are all implemented and working today**:
 
 - **M0** — project tree, image viewer, threaded build (`make` if there's a
   Makefile, else `pdc source <name>.pdx`), Simulator launch, build console.
@@ -46,6 +46,11 @@ through M7 are all implemented and working today**:
 - **M9** — code-editor power: **find in project** (cmd+shift+F), **go to
   definition** (cmd+G), and **undo coalescing** (a typing run undoes as one
   step).
+- **M10** — power features: **full Unicode** input (codepoint-aware buffer +
+  extended glyph atlas), **multi-cursor** (cmd+click / cmd+D), **multi-select +
+  copy/paste** in the roll and imagetables, a **resizable tab cap** (grown
+  doc array), and a **Lua LSP** client (`src/lsp.c`) surfacing live diagnostics
+  from lua-language-server.
 
 The unit tests (`make test`) cover the raylib-free cores (buffer, canvas, grid,
 SMF) and pass. A full `-Wall -Wextra` build is warning-clean.
@@ -207,6 +212,13 @@ quartet, drawn into the tab content rectangle.
   assignment cue on a whole-word match). Both jump via `cc_goto`, which opens
   the file and calls `cc_editor_goto`. `cc_search_active()` gates the editors'
   input while the overlay is up.
+- **`lsp.c`** — a minimal LSP client for lua-language-server: `cc_lsp_start`
+  forks the server and does the initialize/initialized handshake over
+  Content-Length-framed JSON-RPC on pipes; `cc_lsp_sync` sends didOpen/didChange
+  (the editor serializes its buffer); a reader thread parses publishDiagnostics
+  (walking the array by brace depth) into a mutex-guarded per-file table that
+  `cc_lsp_diag_lines`/`cc_lsp_diag_msg` expose for the editor's gutter markers.
+  Structural JSON is emitted raw; only string *values* go through the escaper.
 
 **Editors — graphics**
 
@@ -324,9 +336,9 @@ PLAYDATE_SDK_PATH=~/Developer/PlaydateSDK tools/gen_apidb.sh
 
 ## Roadmap (backlog)
 
-From `README.md`: LSP integration, interactive device serial console, unicode
-input and multi-cursor in the code editor, multi-select and copy/paste in the
-roll and imagetables.
+From `README.md`: interactive device serial console, routing LSP
+completion/definition (diagnostics done), and a pixel-marquee select in the
+paint canvas.
 
 ### Notes for a future maintainer (from a code review pass)
 

@@ -19,7 +19,7 @@ cmd+shift+Z), clipboard (cmd+C/X/V), select-all, word/line/doc movement,
 mouse selection, auto-indent, save (cmd+S, and auto-save on Build), Lua/C
 syntax highlighting, and offline Playdate API autocomplete (1,480 symbols
 generated from the SDK docs by `tools/gen_apidb.sh`; Tab/Enter accepts,
-arrows navigate, Esc closes). Not yet: unicode input, multi-cursor.
+arrows navigate, Esc closes). Unicode input and multi-cursor: see M10.
 
 **M2** (current): 1-bit paint editor — opening any `.png` gives pencil / line /
 rect / filled rect / ellipse / flood fill with black/white/transparent
@@ -121,6 +121,21 @@ Not yet: multi-note selection, copy/paste.
 - **Undo coalescing**: a burst of typing now undoes as a single step — a cursor
   move, delete, or newline starts a new group — instead of one char at a time.
 
+**M10** (current): power features —
+- **Full Unicode input** — the code editor stores, moves, and deletes by
+  codepoint and bakes an extended glyph atlas (Latin accents, Greek, dashes,
+  common symbols) so typed Unicode renders (glyphs the font lacks fall back).
+- **Multi-cursor** — cmd+click adds/removes a caret; cmd+D selects the word then
+  adds the next occurrence; typing, Tab, Backspace, and Delete apply at every
+  caret as a single undo; Esc collapses.
+- **Multi-select + copy/paste** — shift-drag a marquee over piano-roll notes
+  (cmd+C/X/V, group move + velocity, Backspace deletes the set) and copy/paste
+  frames in imagetables.
+- **Resizable tabs** — the open-document list grows on demand (no 16-tab cap).
+- **Lua LSP** — on opening a `.lua` file, lua-language-server is launched and its
+  live diagnostics show as gutter markers + underlines (needs
+  `brew install lua-language-server`). Completion stays on the offline apidb.
+
 Run `make test` for the headless buffer + canvas + grid + SMF unit tests.
 
 ## Build
@@ -148,8 +163,7 @@ exits.
 
 ## Roadmap (backlog)
 
-LSP integration · interactive device serial console · unicode input and
-multi-cursor in the code editor · multi-select and copy/paste in the roll and
-imagetables.
+interactive device serial console · LSP completion/definition routing (diagnostics
+done) · pixel-marquee select in the paint canvas.
 
 ![Crankcase — code editor open on a Playdate Lua project](screenshot.png)
