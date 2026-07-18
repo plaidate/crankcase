@@ -302,7 +302,19 @@ void cc_buf_insert(CcBuffer *b, const char *text)
 {
     bool had = cc_buf_has_sel(b);
     if (had) cc_buf_delete_sel(b);
-    insert_chain(b, text, had);   // chained: replacing a selection undoes as one step
+    // undo coalescing: a run of single-character typing undoes as one step. We
+    // chain this insert to the previous one when it is a contiguous single-char
+    // insert on the same line (a cursor move, delete, newline or undo all break
+    // the run, since then the previous edit no longer ends exactly at the cursor).
+    bool chain = had;
+    if (!had && text[0] && !text[1] && text[0] != '\n' &&
+        b->editPos == b->editCount && b->editCount > 0) {
+        CcEdit *prev = &b->edits[b->editCount - 1];
+        if (prev->type == 0 && prev->y == b->cy && prev->x + prev->len == b->cx &&
+            prev->len > 0 && prev->text[prev->len - 1] != '\n')
+            chain = true;
+    }
+    insert_chain(b, text, chain);
 }
 
 void cc_buf_newline(CcBuffer *b)

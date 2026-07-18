@@ -35,6 +35,7 @@ typedef struct {
 void cc_editor_open(CcEditor *e, const char *path);
 void cc_editor_free(CcEditor *e);
 void cc_editor_draw(CcEditor *e, Rectangle r);   // draw + handle input
+void cc_editor_goto(CcEditor *e, int line);      // cursor to a 1-based line + scroll to it
 
 // complete.c
 void cc_complete_update(CcEditor *e);            // rebuild matches from cursor prefix
@@ -207,6 +208,7 @@ void cc_tmap_refresh(CcDoc *d);
 void cc_tmap_draw(CcDoc *d, Rectangle r);
 
 void cc_tabs_open(const char *path);
+void cc_goto(const char *path, int line);        // open path (if needed) + jump the editor to line
 void cc_tabs_draw(Rectangle r);
 void cc_tabs_save_all(void);
 void cc_tabs_close_all(void);

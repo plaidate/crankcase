@@ -103,6 +103,37 @@ void cc_editor_free(CcEditor *e)
     memset(e, 0, sizeof *e);
 }
 
+void cc_editor_goto(CcEditor *e, int line)
+{
+    int ly = line < 1 ? 0 : line - 1;
+    if (ly >= e->buf.lineCount) ly = e->buf.lineCount - 1;
+    cc_buf_set_cursor(&e->buf, ly, 0, false);
+    float top = (ly - 6) * (float)ED_ROWH;   // leave a few lines of context above
+    e->scrollY = top < 0 ? 0 : top;
+    e->scrollX = 0;
+    e->lastInput = GetTime();
+}
+
+static bool ed_ident(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_';
+}
+
+// the identifier the cursor sits within (for go-to-definition)
+static void word_under_cursor(const CcBuffer *b, char *out, int cap)
+{
+    const CcLine *l = &b->lines[b->cy];
+    int s = b->cx, e = b->cx;
+    while (s > 0 && ed_ident(l->s[s - 1])) s--;
+    while (e < l->len && ed_ident(l->s[e])) e++;
+    int n = e - s;
+    if (n > cap - 1) n = cap - 1;
+    if (n < 0) n = 0;
+    memcpy(out, l->s + s, (size_t)n);
+    out[n] = '\0';
+}
+
 // --- input -------------------------------------------------------------------
 
 static bool key_go(int key) { return IsKeyPressed(key) || IsKeyPressedRepeat(key); }
@@ -167,12 +198,15 @@ static int replace_all(CcEditor *e)
 
 static void handle_input(CcEditor *e, Rectangle r)
 {
-    if (cc_newdoc_active()) return;   // the New-document modal owns input
+    if (cc_newdoc_active() || cc_search_active()) return;   // a modal owns input
     CcBuffer *b = &e->buf;
     bool super = IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER);
     bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     bool alt   = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT);
     bool edited = false, moved = false;
+
+    // cmd+shift+F opens project-wide find (checked before the in-file find bar)
+    if (super && shift && IsKeyPressed(KEY_F)) { cc_search_open(); return; }
 
     // find/replace bar owns the keyboard while open
     if (super && IsKeyPressed(KEY_F)) {
@@ -299,6 +333,17 @@ static void handle_input(CcEditor *e, Rectangle r)
         if (IsKeyPressed(KEY_S)) {
             if (cc_buf_save(b)) cc_console_log("saved %s", b->path);
             else cc_console_log("save FAILED: %s", b->path);
+        }
+        if (IsKeyPressed(KEY_G)) {          // go to definition of the word under the cursor
+            char w[128];
+            word_under_cursor(b, w, sizeof w);
+            char file[CC_PATH_MAX];
+            int line;
+            if (w[0] && cc_search_definition(w, file, sizeof file, &line)) {
+                cc_goto(file, line);        // may reallocate docs — stop touching b
+                return;
+            }
+            cc_console_log("no definition: %s", w[0] ? w : "(no word under cursor)");
         }
     }
 

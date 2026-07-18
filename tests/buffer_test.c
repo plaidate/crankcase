@@ -126,6 +126,27 @@ int main(void)
     cc_buf_insert(&b, "x = playdate.gra");
     CHECK(cc_buf_word_start(&b) == 4);
 
+    // undo coalescing: a run of single-char inserts undoes as one step
+    cc_buf_free(&b);
+    cc_buf_init(&b);
+    cc_buf_insert(&b, "a");
+    cc_buf_insert(&b, "b");
+    cc_buf_insert(&b, "c");
+    CHECK_TEXT(&b, "abc");
+    cc_buf_undo(&b);
+    CHECK_TEXT(&b, "");                        // whole typing run undone at once
+
+    // ...but a cursor move breaks the coalescing run
+    cc_buf_free(&b);
+    cc_buf_init(&b);
+    cc_buf_insert(&b, "a");
+    cc_buf_insert(&b, "b");
+    cc_buf_set_cursor(&b, 0, 0, false);
+    cc_buf_insert(&b, "c");
+    CHECK_TEXT(&b, "cab");
+    cc_buf_undo(&b);
+    CHECK_TEXT(&b, "ab");                      // only the post-move "c" is removed
+
     // save / load roundtrip
     cc_buf_free(&b);
     cc_buf_init(&b);

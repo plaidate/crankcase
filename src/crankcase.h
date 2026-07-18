@@ -60,6 +60,7 @@ typedef struct {
     bool apMusicDemo;
     bool apSfxDemo;
     bool apNewDemo;
+    bool apFindDemo;
     int  frame;
     int  buildDoneFrame;
     int  runFrame;
@@ -88,6 +89,13 @@ bool cc_newdoc_active(void);
 
 // tree.c
 void cc_tree_draw(Rectangle r);
+
+// search.c — project-wide find + go-to-definition
+void cc_search_open(void);
+void cc_search_draw(void);
+bool cc_search_active(void);
+void cc_search_demo(const char *query);
+bool cc_search_definition(const char *word, char *outFile, size_t cap, int *outLine);
 
 // build.c
 void cc_build_start(void);

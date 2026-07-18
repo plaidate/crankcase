@@ -128,6 +128,7 @@ int main(int argc, char **argv)
         else if (strcmp(argv[i], "--music-demo") == 0) app.apMusicDemo = true;
         else if (strcmp(argv[i], "--sfx-demo") == 0) app.apSfxDemo = true;
         else if (strcmp(argv[i], "--new-demo") == 0) app.apNewDemo = true;
+        else if (strcmp(argv[i], "--find-demo") == 0) app.apFindDemo = true;
         else if (strcmp(argv[i], "--shot") == 0 && i + 1 < argc) {
             app.apShot = true;
             strncpy(app.apShotPath, argv[++i], sizeof app.apShotPath - 1);
@@ -201,6 +202,7 @@ int main(int argc, char **argv)
         }
         if (app.apNewDemo && app.frame == 15) cc_newdoc_demo();
         if (app.apNewDemo && app.frame == 60) cc_newdoc_confirm();   // create + open it
+        if (app.apFindDemo && app.frame == 15) cc_search_demo("Tiles");
         if (app.apSfxDemo && app.frame == 15) cc_tabs_open_sfx();
         if (app.apSfxDemo && app.frame == 45) {
             CcDoc *d = cc_tabs_active();
@@ -261,7 +263,7 @@ int main(int argc, char **argv)
         BeginDrawing();
         ClearBackground(CC_PAPER);
 
-        bool modal = cc_newdoc_active();
+        bool modal = cc_newdoc_active() || cc_search_active();
         if (modal) GuiLock();   // freeze the shell's raygui controls behind the modal
 
         cc_tabs_draw(rView);
@@ -297,6 +299,7 @@ int main(int argc, char **argv)
 
         if (modal) GuiUnlock();
         cc_newdoc_draw();
+        cc_search_draw();
 
         EndDrawing();
 

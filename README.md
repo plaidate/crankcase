@@ -19,7 +19,7 @@ cmd+shift+Z), clipboard (cmd+C/X/V), select-all, word/line/doc movement,
 mouse selection, auto-indent, save (cmd+S, and auto-save on Build), Lua/C
 syntax highlighting, and offline Playdate API autocomplete (1,480 symbols
 generated from the SDK docs by `tools/gen_apidb.sh`; Tab/Enter accepts,
-arrows navigate, Esc closes). Not yet: unicode input, undo coalescing.
+arrows navigate, Esc closes). Not yet: unicode input, multi-cursor.
 
 **M2** (current): 1-bit paint editor — opening any `.png` gives pencil / line /
 rect / filled rect / ellipse / flood fill with black/white/transparent
@@ -113,6 +113,14 @@ Not yet: multi-note selection, copy/paste.
   (`/dev/cu.usbmodemPDU*`), mounts its data disk, and copies the built `.pdx`
   into `Games/` (eject the disk to launch it). No device → a clear prompt.
 
+**M9** (current): code-editor power —
+- **Find in project** (cmd+shift+F): scan every text file in the project and
+  scroll the `file:line` results; Enter or a click jumps straight to the match.
+- **Go to definition** (cmd+G): jump to where the identifier under the cursor is
+  defined (a `function` / `local` / assignment, searched across the project).
+- **Undo coalescing**: a burst of typing now undoes as a single step — a cursor
+  move, delete, or newline starts a new group — instead of one char at a time.
+
 Run `make test` for the headless buffer + canvas + grid + SMF unit tests.
 
 ## Build
@@ -140,8 +148,8 @@ exits.
 
 ## Roadmap (backlog)
 
-LSP integration · interactive device serial console · undo coalescing and
-unicode input in the code editor · multi-select and copy/paste in the roll and
+LSP integration · interactive device serial console · unicode input and
+multi-cursor in the code editor · multi-select and copy/paste in the roll and
 imagetables.
 
 ![Crankcase — code editor open on a Playdate Lua project](screenshot.png)

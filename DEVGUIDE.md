@@ -43,6 +43,9 @@ through M7 are all implemented and working today**:
 - **M8** — shipping: a **pdxinfo** form editor + **launcher-asset** helper
   (stamps card/icon/launchImage), and a **Device** button that mounts a
   connected Playdate's data disk and copies the `.pdx` into `Games/`.
+- **M9** — code-editor power: **find in project** (cmd+shift+F), **go to
+  definition** (cmd+G), and **undo coalescing** (a typing run undoes as one
+  step).
 
 The unit tests (`make test`) cover the raylib-free cores (buffer, canvas, grid,
 SMF) and pass. A full `-Wall -Wextra` build is warning-clean.
@@ -182,9 +185,10 @@ quartet, drawn into the tab content rectangle.
   `CcLine` (each a capacity-doubling `char` buffer), a cursor + selection
   anchor, a monotonic `version` (invalidates the lexer/tilemap caches), and a
   linear undo log of `CcEdit` records with a `chain` flag so grouped edits
-  (e.g. replace-selection = delete+insert) undo as one. **This buffer is the
-  shared document core** — code edits, and tile-map cell writes, both funnel
-  through its undoable insert/delete path.
+  (e.g. replace-selection = delete+insert) undo as one; a run of single-char
+  typing coalesces into one step the same way. **This buffer is the shared
+  document core** — code edits, and tile-map cell writes, both funnel through
+  its undoable insert/delete path.
 - **`lexer.c` / `lexer.h`** — per-line Lua/C tokenizer that threads a small
   integer `state` across lines so block comments / long strings highlight
   correctly. Stateless per call; the editor caches per-line entry states.
@@ -197,6 +201,12 @@ quartet, drawn into the tab content rectangle.
   the cursor against the generated `ccApiSymbols` (`apidb.h`), keeps the 8
   shortest matches (a heuristic that surfaces `graphics.clear` over deep
   symbols), and draws the popup with flip-above logic.
+- **`search.c`** — project-wide **find** (cmd+shift+F: a results overlay that
+  greps every text file in `app.project.nodes` line by line) and **go to
+  definition** (cmd+G: `cc_search_definition` scans for a `function`/`local`/
+  assignment cue on a whole-word match). Both jump via `cc_goto`, which opens
+  the file and calls `cc_editor_goto`. `cc_search_active()` gates the editors'
+  input while the overlay is up.
 
 **Editors — graphics**
 
@@ -314,9 +324,9 @@ PLAYDATE_SDK_PATH=~/Developer/PlaydateSDK tools/gen_apidb.sh
 
 ## Roadmap (backlog)
 
-From `README.md`: LSP integration, interactive device serial console, undo
-coalescing and unicode input in the code editor, multi-select and copy/paste in
-the roll and imagetables.
+From `README.md`: LSP integration, interactive device serial console, unicode
+input and multi-cursor in the code editor, multi-select and copy/paste in the
+roll and imagetables.
 
 ### Notes for a future maintainer (from a code review pass)
 

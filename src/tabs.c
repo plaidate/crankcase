@@ -155,6 +155,13 @@ void cc_tabs_open(const char *path)
     active = docCount++;
 }
 
+void cc_goto(const char *path, int line)
+{
+    cc_tabs_open(path);
+    CcDoc *d = cc_tabs_active();
+    if (d && d->type == CC_DOC_EDIT) cc_editor_goto(&d->ed, line);
+}
+
 static const char *basename_of(const char *p)
 {
     const char *b = strrchr(p, '/');
