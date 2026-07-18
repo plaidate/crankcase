@@ -61,6 +61,7 @@ typedef struct {
     bool apSfxDemo;
     bool apNewDemo;
     bool apFindDemo;
+    bool apMultiDemo;
     int  frame;
     int  buildDoneFrame;
     int  runFrame;

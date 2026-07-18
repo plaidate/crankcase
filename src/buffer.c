@@ -225,8 +225,11 @@ static void raw_delete(CcBuffer *b, int y0, int x0, int y1, int x1)
 
 // --- undo ----------------------------------------------------------------
 
+void cc_buf_join_next(CcBuffer *b) { b->joinNext = true; }
+
 static void push_edit(CcBuffer *b, int type, int y, int x, char *text, bool chain)
 {
+    if (b->joinNext) { chain = true; b->joinNext = false; }   // multi-caret grouping
     // drop the redo tail
     for (int i = b->editPos; i < b->editCount; i++) free(b->edits[i].text);
     b->editCount = b->editPos;

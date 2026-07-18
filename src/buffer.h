@@ -28,6 +28,7 @@ typedef struct {
     CcEdit *edits;      // undo stack; [0, editPos) undoable, [editPos, editCount) redoable
     int editCount, editCap, editPos;
     int savedPos;       // editPos at last save (for dirty tracking)
+    bool joinNext;      // one-shot: force the next edit to chain (multi-caret grouping)
 } CcBuffer;
 
 void cc_buf_init(CcBuffer *b);
@@ -48,6 +49,7 @@ void cc_buf_delete_sel(CcBuffer *b);
 
 void cc_buf_undo(CcBuffer *b);
 void cc_buf_redo(CcBuffer *b);
+void cc_buf_join_next(CcBuffer *b);     // force the next edit to chain to the previous
 
 void cc_buf_move(CcBuffer *b, int dx, int dy, bool sel);
 void cc_buf_move_word(CcBuffer *b, int dir, bool sel);

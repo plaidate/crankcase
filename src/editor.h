@@ -30,12 +30,17 @@ typedef struct {
     bool findOpen;
     int  findField;     // 0 = find, 1 = replace
     char findBuf[128], replBuf[128];
+    // multi-cursor: EXTRA carets beyond the primary (buffer) cursor. Each carries
+    // a selection (anchor). cmd+click adds one; cmd+D adds the next word match.
+    int caretY[64], caretX[64], caretAY[64], caretAX[64];
+    int nCaret;
 } CcEditor;
 
 void cc_editor_open(CcEditor *e, const char *path);
 void cc_editor_free(CcEditor *e);
 void cc_editor_draw(CcEditor *e, Rectangle r);   // draw + handle input
 void cc_editor_goto(CcEditor *e, int line);      // cursor to a 1-based line + scroll to it
+void cc_editor_multi_demo(CcEditor *e);          // autopilot: exercise multi-cursor
 
 // complete.c
 void cc_complete_update(CcEditor *e);            // rebuild matches from cursor prefix

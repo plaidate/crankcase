@@ -139,6 +139,20 @@ static bool ed_ident(char c)
            (c >= '0' && c <= '9') || c == '_';
 }
 
+// forward decls for the multi-cursor demo (helpers are defined lower down)
+static void caret_add(CcEditor *e, int y, int x, int ay, int ax);
+static void carets_apply(CcEditor *e, int kind, const char *s);
+
+void cc_editor_multi_demo(CcEditor *e)   // autopilot: place 3 carets and type at all
+{
+    if (e->buf.lineCount < 3) return;
+    cc_buf_set_cursor(&e->buf, 0, 0, false);
+    e->nCaret = 0;
+    caret_add(e, 1, 0, 1, 0);
+    caret_add(e, 2, 0, 2, 0);
+    carets_apply(e, 0, ">> ");
+}
+
 // the identifier the cursor sits within (for go-to-definition)
 static void word_under_cursor(const CcBuffer *b, char *out, int cap)
 {
@@ -156,6 +170,128 @@ static void word_under_cursor(const CcBuffer *b, char *out, int cap)
 // --- input -------------------------------------------------------------------
 
 static bool key_go(int key) { return IsKeyPressed(key) || IsKeyPressedRepeat(key); }
+
+// --- multi-cursor -----------------------------------------------------------
+#define MAXCARET 64
+typedef struct { int y, x, ay, ax; } Caret;
+
+static int caret_desc(const void *a, const void *b)   // bottom-right first
+{
+    const Caret *p = a, *q = b;
+    return (p->y != q->y) ? q->y - p->y : q->x - p->x;
+}
+
+static void carets_clear(CcEditor *e) { e->nCaret = 0; }
+
+static void caret_add(CcEditor *e, int y, int x, int ay, int ax)
+{
+    if (e->nCaret >= MAXCARET) return;
+    if (y == e->buf.cy && x == e->buf.cx) return;
+    for (int i = 0; i < e->nCaret; i++)
+        if (e->caretY[i] == y && e->caretX[i] == x) return;
+    e->caretY[e->nCaret] = y;  e->caretX[e->nCaret] = x;
+    e->caretAY[e->nCaret] = ay; e->caretAX[e->nCaret] = ax;
+    e->nCaret++;
+}
+
+// apply a same-line text op at every caret, shifting siblings and grouping the
+// lot into one undo. kind: 0 insert s, 1 backspace, 2 delete-forward.
+static void carets_apply(CcEditor *e, int kind, const char *s)
+{
+    CcBuffer *b = &e->buf;
+    Caret cs[MAXCARET + 1];
+    int n = 0;
+    cs[n++] = (Caret){ b->cy, b->cx, b->ay, b->ax };
+    for (int i = 0; i < e->nCaret; i++)
+        cs[n++] = (Caret){ e->caretY[i], e->caretX[i], e->caretAY[i], e->caretAX[i] };
+    qsort(cs, n, sizeof(Caret), caret_desc);
+
+    for (int i = 0; i < n; i++) {
+        int line = cs[i].y;
+        b->cy = cs[i].y; b->cx = cs[i].x; b->ay = cs[i].ay; b->ax = cs[i].ax;
+        bool hadSel = (b->ax != b->cx || b->ay != b->cy);
+        int editCol = b->cx;
+        if (kind == 0 && hadSel && b->ay == b->cy) editCol = b->ax < b->cx ? b->ax : b->cx;
+        else if (kind == 1) editCol = b->cx - 1;
+        int preLen = b->lines[line].len;
+
+        if (i > 0) cc_buf_join_next(b);
+        if (kind == 0) cc_buf_insert(b, s);
+        else if (kind == 1) cc_buf_backspace(b);
+        else cc_buf_delete_key(b);
+
+        bool sameLine = (b->cy == line);
+        int delta = sameLine ? b->lines[line].len - preLen : 0;
+        cs[i].y = b->cy; cs[i].x = b->cx; cs[i].ay = b->cy; cs[i].ax = b->cx;
+        if (sameLine && delta) {
+            for (int j = 0; j < n; j++) {
+                if (j == i) continue;
+                if (cs[j].y  == line && cs[j].x  > editCol) { cs[j].x  += delta; if (cs[j].x  < 0) cs[j].x  = 0; }
+                if (cs[j].ay == line && cs[j].ax > editCol) { cs[j].ax += delta; if (cs[j].ax < 0) cs[j].ax = 0; }
+            }
+        }
+    }
+    b->cy = cs[n-1].y; b->cx = cs[n-1].x; b->ay = cs[n-1].ay; b->ax = cs[n-1].ax;
+    e->nCaret = 0;
+    for (int i = 0; i < n - 1; i++) caret_add(e, cs[i].y, cs[i].x, cs[i].ay, cs[i].ax);
+}
+
+static void carets_move(CcEditor *e, int dx, int dy, bool sel)
+{
+    CcBuffer *b = &e->buf;
+    for (int i = 0; i < e->nCaret; i++) {
+        int y = e->caretY[i], x = e->caretX[i];
+        if (dy) {
+            y += dy;
+            if (y < 0) y = 0;
+            if (y >= b->lineCount) y = b->lineCount - 1;
+            if (x > b->lines[y].len) x = b->lines[y].len;
+        } else if (dx > 0) {
+            if (x < b->lines[y].len) x += ed_utf8_len((unsigned char)b->lines[y].s[x]);
+        } else if (dx < 0) {
+            if (x > 0) { x--; while (x > 0 && ((unsigned char)b->lines[y].s[x] & 0xC0) == 0x80) x--; }
+        }
+        e->caretY[i] = y; e->caretX[i] = x;
+        if (!sel) { e->caretAY[i] = y; e->caretAX[i] = x; }
+    }
+}
+
+// cmd+D: first press selects the word under the cursor; each subsequent press
+// adds the next occurrence of that word as a new selected caret (single-line).
+static void multi_select_next(CcEditor *e)
+{
+    CcBuffer *b = &e->buf;
+    if (b->ax == b->cx && b->ay == b->cy && e->nCaret == 0) {
+        const CcLine *l = &b->lines[b->cy];
+        int s = b->cx, en = b->cx;
+        while (s > 0 && ed_ident(l->s[s - 1])) s--;
+        while (en < l->len && ed_ident(l->s[en])) en++;
+        if (en > s) { b->ay = b->cy; b->ax = s; b->cx = en; }
+        return;
+    }
+    if (b->ay != b->cy) return;
+    int s = b->ax < b->cx ? b->ax : b->cx, en = b->ax < b->cx ? b->cx : b->ax;
+    int wl = en - s;
+    char word[128];
+    if (wl <= 0 || wl >= (int)sizeof word) return;
+    memcpy(word, b->lines[b->cy].s + s, (size_t)wl);
+    word[wl] = '\0';
+    int fromY = b->cy, fromX = en;
+    for (int i = 0; i < e->nCaret; i++)
+        if (e->caretY[i] > fromY || (e->caretY[i] == fromY && e->caretX[i] > fromX)) {
+            fromY = e->caretY[i]; fromX = e->caretX[i];
+        }
+    for (int y = fromY; y < b->lineCount; y++) {
+        int startx = (y == fromY) ? fromX : 0;
+        for (int x = startx; x + wl <= b->lines[y].len; x++)
+            if (memcmp(b->lines[y].s + x, word, (size_t)wl) == 0) { caret_add(e, y, x + wl, y, x); return; }
+    }
+    for (int y = 0; y <= b->cy; y++) {          // wrap to the top
+        int endx = (y == b->cy) ? s : b->lines[y].len;
+        for (int x = 0; x + wl <= endx; x++)
+            if (memcmp(b->lines[y].s + x, word, (size_t)wl) == 0) { caret_add(e, y, x + wl, y, x); return; }
+    }
+}
 
 // visual x (px, relative to the text origin) of a byte column on a line
 static float col_px(const CcLine *l, int x) { return vis_col(l, x) * ed_charw(); }
@@ -280,7 +416,7 @@ static void handle_input(CcEditor *e, Rectangle r)
                 if (n > 0 && n < (int)sizeof s) {
                     memcpy(s, u, (size_t)n);
                     s[n] = '\0';
-                    cc_buf_insert(b, s);
+                    if (e->nCaret) carets_apply(e, 0, s); else cc_buf_insert(b, s);
                     edited = true;
                 }
             }
@@ -289,56 +425,64 @@ static void handle_input(CcEditor *e, Rectangle r)
 
     if (!e->findOpen && (key_go(KEY_ENTER) || key_go(KEY_KP_ENTER))) {
         if (e->completing) cc_complete_accept(e);
-        else cc_buf_newline(b);
+        else { carets_clear(e); cc_buf_newline(b); }   // newline collapses multi-cursor
         edited = true;
     }
     if (!e->findOpen && key_go(KEY_TAB)) {
         if (e->completing) cc_complete_accept(e);
+        else if (e->nCaret) carets_apply(e, 0, "\t");
         else cc_buf_insert(b, "\t");
         edited = true;
     }
-    if (!e->findOpen && key_go(KEY_BACKSPACE)) { cc_buf_backspace(b); edited = true; }
-    if (!e->findOpen && key_go(KEY_DELETE))    { cc_buf_delete_key(b); edited = true; }
+    if (!e->findOpen && key_go(KEY_BACKSPACE)) {
+        if (e->nCaret) carets_apply(e, 1, NULL); else cc_buf_backspace(b);
+        edited = true;
+    }
+    if (!e->findOpen && key_go(KEY_DELETE)) {
+        if (e->nCaret) carets_apply(e, 2, NULL); else cc_buf_delete_key(b);
+        edited = true;
+    }
 
     if (key_go(KEY_UP)) {
         // while the popup is open Up/Down navigate it and must NOT set moved,
         // or the moved-branch below would close the popup the same frame
         if (e->completing) { e->matchSel = (e->matchSel + e->matchCount - 1) % e->matchCount; }
         else {
-            if (super) cc_buf_doc_start(b, shift);
-            else cc_buf_move(b, 0, -1, shift);
+            if (super) { cc_buf_doc_start(b, shift); carets_clear(e); }
+            else { cc_buf_move(b, 0, -1, shift); if (e->nCaret) carets_move(e, 0, -1, shift); }
             moved = true;
         }
     }
     if (key_go(KEY_DOWN)) {
         if (e->completing) { e->matchSel = (e->matchSel + 1) % e->matchCount; }
         else {
-            if (super) cc_buf_doc_end(b, shift);
-            else cc_buf_move(b, 0, 1, shift);
+            if (super) { cc_buf_doc_end(b, shift); carets_clear(e); }
+            else { cc_buf_move(b, 0, 1, shift); if (e->nCaret) carets_move(e, 0, 1, shift); }
             moved = true;
         }
     }
     if (key_go(KEY_LEFT)) {
-        if (super) cc_buf_home(b, shift);
-        else if (alt) cc_buf_move_word(b, -1, shift);
-        else cc_buf_move(b, -1, 0, shift);
+        if (super) { cc_buf_home(b, shift); carets_clear(e); }
+        else if (alt) { cc_buf_move_word(b, -1, shift); carets_clear(e); }
+        else { cc_buf_move(b, -1, 0, shift); if (e->nCaret) carets_move(e, -1, 0, shift); }
         moved = true;
     }
     if (key_go(KEY_RIGHT)) {
-        if (super) cc_buf_end(b, shift);
-        else if (alt) cc_buf_move_word(b, 1, shift);
-        else cc_buf_move(b, 1, 0, shift);
+        if (super) { cc_buf_end(b, shift); carets_clear(e); }
+        else if (alt) { cc_buf_move_word(b, 1, shift); carets_clear(e); }
+        else { cc_buf_move(b, 1, 0, shift); if (e->nCaret) carets_move(e, 1, 0, shift); }
         moved = true;
     }
     int pageRows = (int)(r.height / ED_ROWH) - 2;
-    if (key_go(KEY_PAGE_UP))   { cc_buf_move(b, 0, -pageRows, shift); moved = true; }
-    if (key_go(KEY_PAGE_DOWN)) { cc_buf_move(b, 0, pageRows, shift); moved = true; }
-    if (key_go(KEY_HOME)) { cc_buf_home(b, shift); moved = true; }
-    if (key_go(KEY_END))  { cc_buf_end(b, shift); moved = true; }
-    if (IsKeyPressed(KEY_ESCAPE)) cc_complete_close(e);
+    if (key_go(KEY_PAGE_UP))   { cc_buf_move(b, 0, -pageRows, shift); carets_clear(e); moved = true; }
+    if (key_go(KEY_PAGE_DOWN)) { cc_buf_move(b, 0, pageRows, shift); carets_clear(e); moved = true; }
+    if (key_go(KEY_HOME)) { cc_buf_home(b, shift); carets_clear(e); moved = true; }
+    if (key_go(KEY_END))  { cc_buf_end(b, shift); carets_clear(e); moved = true; }
+    if (IsKeyPressed(KEY_ESCAPE)) { if (e->nCaret) carets_clear(e); cc_complete_close(e); }
 
     if (super) {
-        if (IsKeyPressed(KEY_A)) { cc_buf_select_all(b); moved = true; }
+        if (IsKeyPressed(KEY_A)) { cc_buf_select_all(b); carets_clear(e); moved = true; }
+        if (IsKeyPressed(KEY_D)) { multi_select_next(e); moved = true; }   // add next match
         if (IsKeyPressed(KEY_C)) {
             char *t = cc_buf_sel_text(b);
             if (t) { SetClipboardText(t); free(t); }
@@ -349,9 +493,10 @@ static void handle_input(CcEditor *e, Rectangle r)
         }
         if (IsKeyPressed(KEY_V)) {
             const char *t = GetClipboardText();
-            if (t && t[0]) { cc_buf_insert(b, t); edited = true; }
+            if (t && t[0]) { carets_clear(e); cc_buf_insert(b, t); edited = true; }
         }
         if (IsKeyPressed(KEY_Z)) {
+            carets_clear(e);
             if (shift) cc_buf_redo(b); else cc_buf_undo(b);
             edited = true;
         }
@@ -386,12 +531,14 @@ static void handle_input(CcEditor *e, Rectangle r)
             int y = (int)((m.y - r.y + e->scrollY) / ED_ROWH);
             y = y < 0 ? 0 : (y >= b->lineCount ? b->lineCount - 1 : y);
             int vx = (int)roundf((m.x - text.x - 10 + e->scrollX) / ed_charw());
-            cc_buf_set_cursor(b, y, col_from_vis(&b->lines[y], vx < 0 ? 0 : vx), shift);
+            int col = col_from_vis(&b->lines[y], vx < 0 ? 0 : vx);
+            if (super) caret_add(e, y, col, y, col);        // cmd+click adds a caret
+            else { carets_clear(e); cc_buf_set_cursor(b, y, col, shift); }
             moved = true;
         }
     }
     if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
-        CheckCollisionPointRec(m, text)) {
+        !super && CheckCollisionPointRec(m, text)) {
         int y = (int)((m.y - r.y + e->scrollY) / ED_ROWH);
         y = y < 0 ? 0 : (y >= b->lineCount ? b->lineCount - 1 : y);
         int vx = (int)roundf((m.x - text.x - 10 + e->scrollX) / ed_charw());
@@ -574,6 +721,23 @@ void cc_editor_draw(CcEditor *e, Rectangle r)
             if (blink)
                 DrawRectangle((int)cursorPx.x - 1, (int)py + 1, 2, ED_ROWH - 2, CC_INK);
         }
+    }
+    // extra carets (multi-cursor): outlined selections + solid caret bars
+    for (int c = 0; c < e->nCaret; c++) {
+        int cyy = e->caretY[c], cxx = e->caretX[c];
+        if (cyy < 0 || cyy >= b->lineCount) continue;
+        float py = r.y + cyy * ED_ROWH - e->scrollY;
+        if (py + ED_ROWH < r.y || py > r.y + r.height) continue;
+        CcLine *cl = &b->lines[cyy];
+        if (e->caretAY[c] == cyy && e->caretAX[c] != cxx) {
+            int a = e->caretAX[c] < cxx ? e->caretAX[c] : cxx;
+            int z = e->caretAX[c] < cxx ? cxx : e->caretAX[c];
+            float axp = textX + vis_col(cl, a) * cw;
+            float zxp = textX + vis_col(cl, z) * cw;
+            DrawRectangleLines((int)axp, (int)py + 1, (int)(zxp - axp), ED_ROWH - 2, CC_YELLOW);
+        }
+        float cxp = textX + vis_col(cl, cxx) * cw;
+        DrawRectangle((int)cxp - 1, (int)py + 1, 2, ED_ROWH - 2, CC_INK);
     }
     EndScissorMode();
 
